@@ -1,0 +1,634 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Замер прыжка</title>
+<style>
+  :root{--bg:#f4f5f7;--card:#fff;--ink:#1a1d21;--muted:#646b75;--line:#d9dde3;--acc:#1f6feb;--to:#d9480f;--ld:#2b8a3e;--warn:#9a6700}
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    padding:12px max(12px,env(safe-area-inset-right)) 40px max(12px,env(safe-area-inset-left))}
+  .wrap{max-width:980px;margin:0 auto;display:grid;gap:12px}
+  h1{font-size:22px;margin:4px 0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;gap:10px}
+  .card>*{min-width:0}
+  #phases{display:grid;gap:6px}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  label{font-size:14px;color:var(--muted)}
+  input[type=number],input[type=text],select{font:inherit;padding:7px 8px;border:1px solid var(--line);border-radius:7px;background:#fff;color:var(--ink)}
+  input[type=number]{width:90px}
+  button{font:inherit;padding:8px 12px;border-radius:7px;border:1px solid var(--line);background:#eef1f5;color:var(--ink);cursor:pointer;touch-action:manipulation}
+  button:hover{background:#e3e7ed}
+  button:disabled{opacity:.45;cursor:default}
+  button.main{background:var(--acc);border-color:var(--acc);color:#fff}
+  button.to{border-color:var(--to);color:var(--to);background:#fff}
+  button.ld{border-color:var(--ld);color:var(--ld);background:#fff}
+  .info{font-size:14px;color:var(--muted)}
+  .info b{color:var(--ink)}
+  .warn{color:var(--warn);font-size:14px}
+  #stage{position:relative;background:#000;border-radius:8px;overflow:hidden;display:flex;justify-content:center}
+  #view{max-width:100%;max-height:70vh;display:block}
+  video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+  #chart{width:100%;height:120px;display:block;border:1px solid var(--line);border-radius:7px;background:#fff;cursor:pointer}
+  input[type=range]{width:100%}
+  .big{display:flex;flex-wrap:wrap;gap:20px}
+  .big div{min-width:140px}
+  .big .n{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}
+  .big .u{font-size:14px;color:var(--muted)}
+  progress{width:100%;height:14px}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{padding:6px 5px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+  td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+  tr.best td{background:#e9f6ec;font-weight:600}
+  .tbl{overflow-x:auto}
+  .tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:12px;font-weight:600}
+  .tag.to{background:#fde8dd;color:var(--to)} .tag.ld{background:#e3f4e6;color:var(--ld)}
+  .frameinfo{font-variant-numeric:tabular-nums;font-weight:600}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Замер высоты прыжка по видео</h1>
+
+  <!-- 1. Загрузка -->
+  <section class="card">
+    <div class="row">
+      <input type="file" id="file" accept="video/*,.mov,.mp4,.m4v">
+    </div>
+    <div class="row">
+      <label for="fps">Частота съёмки, кадров/с</label>
+      <input type="number" id="fps" value="240" min="1" max="2000" step="1">
+      <label for="model">Модель</label>
+      <select id="model">
+        <option value="full">Точная (full)</option>
+        <option value="lite">Быстрая (lite)</option>
+        <option value="heavy">Максимальная (heavy, медленно)</option>
+      </select>
+      <label for="jtype">Прыжок</label>
+      <select id="jtype"><option>С места</option><option>С разбега</option></select>
+    </div>
+    <div class="info" id="vinfo">Выберите видео прыжка. Лучше всего: камера неподвижна, ступни видны целиком, снято сбоку на уровне пола.</div>
+    <div class="warn" id="vwarn" hidden></div>
+  </section>
+
+  <!-- 2. Просмотр и разметка -->
+  <section class="card" id="player" hidden>
+    <div id="stage"><canvas id="view"></canvas></div>
+    <video id="video" playsinline muted preload="auto"></video>
+    <input type="range" id="seek" min="0" max="0" value="0" aria-label="Кадр">
+    <div class="row">
+      <button id="b10">◀◀ 10</button>
+      <button id="b1">◀ 1</button>
+      <button id="f1">1 ▶</button>
+      <button id="f10">10 ▶▶</button>
+      <span class="frameinfo" id="finfo">Кадр 0</span>
+    </div>
+    <div class="row">
+      <button class="to" id="setTo">Это кадр отрыва</button>
+      <button class="ld" id="setLd">Это кадр приземления</button>
+      <button id="goTo">Перейти к отрыву</button>
+      <button id="goLd">Перейти к приземлению</button>
+    </div>
+    <div class="info">Кадр отрыва — последний кадр, где стопа толчковой ноги ещё касается пола. Кадр приземления — первый кадр, где любая стопа снова коснулась пола. На ПК работают стрелки ← → (с Shift — по 10 кадров).</div>
+    <div class="row">
+      <button class="main" id="analyze">Найти отрыв и приземление автоматически</button>
+      <button id="cancel" hidden>Остановить</button>
+    </div>
+    <progress id="prog" value="0" max="1" hidden></progress>
+    <div class="info" id="astatus"></div>
+    <canvas id="chart" height="120" title="Высота ступней над полом по кадрам. Нажмите, чтобы перейти к кадру."></canvas>
+    <div id="phases" hidden>
+      <b>Фазы полёта на видео</b>
+      <div class="info">Найдены все моменты, когда обе стопы были в воздухе: шаги разбега и сам прыжок. Самая длинная выбрана автоматически. Если это не прыжок — выберите нужную строку.</div>
+      <div class="tbl"><table>
+        <thead><tr><th>№</th><th class="n">Отрыв → приземление</th><th class="n">Кадров в воздухе</th><th class="n">мс</th><th class="n">см</th><th>Толчковая</th><th></th><th></th></tr></thead>
+        <tbody id="phbody"></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <!-- 3. Результат -->
+  <section class="card" id="result" hidden>
+    <div class="big">
+      <div><div class="u">Время в воздухе</div><div class="n" id="rt">—</div></div>
+      <div><div class="u">Высота прыжка</div><div class="n" id="rh">—</div></div>
+      <div><div class="u">Кадры</div><div class="n" id="rf" style="font-size:20px">—</div></div>
+    </div>
+    <div class="info">h = g·t²/8, g = 9,81 м/с². Время t = (кадр приземления − кадр отрыва − 1) ÷ частота съёмки — то есть число кадров, где обе стопы в воздухе. Сам момент отрыва лежит между кадром отрыва и следующим, момент касания — между предыдущим кадром и кадром приземления, поэтому в среднем это и есть точное время полёта.</div>
+    <div class="row">
+      <input type="text" id="aname" placeholder="Имя или заметка" style="flex:1;min-width:160px">
+      <button class="main" id="save">Добавить в таблицу попыток</button>
+    </div>
+  </section>
+
+  <!-- 4. Попытки -->
+  <section class="card">
+    <div class="row" style="justify-content:space-between">
+      <b>Попытки</b>
+      <span class="row"><button id="copycsv">Копировать таблицу</button><button id="clear">Очистить</button></span>
+    </div>
+    <div class="tbl"><table>
+      <thead><tr><th>№</th><th>Имя / заметка</th><th>Тип</th><th>Файл</th><th class="n">Кадров в воздухе</th><th class="n">кадр/с</th><th class="n">Время, мс</th><th class="n">Высота, см</th><th></th></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table></div>
+    <div class="info" id="tinfo"></div>
+  </section>
+</div>
+
+<script type="module">
+const MP_VER = "0.10.14";
+const MODELS = {
+  lite:  "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+  full:  "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task",
+  heavy: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task",
+};
+const G = 9.81;
+// индексы MediaPipe: колени 25/26, лодыжки 27/28, пятки 29/30, носки 31/32
+const FOOT = [29, 30, 31, 32];
+
+const $ = id => document.getElementById(id);
+const video = $("video"), view = $("view"), vctx = view.getContext("2d");
+const chart = $("chart"), cctx = chart.getContext("2d");
+
+const S = {
+  fileName: "", containerFps: 0, nFrames: 0, frame: 0,
+  data: [],            // data[i] = {y, scale, pts} | null — результаты MediaPipe по кадрам
+  ground: null,        // уровень пола (норм. координата y)
+  takeoff: null, landing: null,
+  phases: [], phaseSel: null, autoPhase: null,   // все найденные фазы полёта
+  busy: false, cancel: false, landmarker: null, landmarkerModel: "",
+};
+
+/* ---------------- загрузка видео ---------------- */
+$("file").addEventListener("change", async e => {
+  const f = e.target.files[0]; if (!f) return;
+  resetAnalysis();
+  S.fileName = f.name;
+  if (video.src) URL.revokeObjectURL(video.src);
+  video.src = URL.createObjectURL(f);
+  $("vinfo").textContent = "Загружаю видео…";
+  $("vwarn").hidden = true;
+  try {
+    await new Promise((res, rej) => {
+      video.onloadeddata = res;
+      video.onerror = () => rej(new Error("Браузер не смог открыть это видео."));
+    });
+  } catch (err) {
+    $("vinfo").textContent = err.message + " На ПК Chrome может не читать HEVC (.MOV с iPhone). В iPhone: Настройки → Камера → Форматы → «Наиболее совместимый», или откройте программу на самом iPhone.";
+    return;
+  }
+  view.width = video.videoWidth; view.height = video.videoHeight;
+  $("player").hidden = false; $("result").hidden = false;
+  $("vinfo").textContent = "Определяю частоту кадров в файле…";
+  S.containerFps = await measureFps();
+  S.nFrames = Math.max(1, Math.round(video.duration * S.containerFps));
+  $("seek").max = S.nFrames - 1;
+  S.data = new Array(S.nFrames).fill(undefined);
+  updateInfo();
+  await gotoFrame(0);
+});
+$("fps").addEventListener("input", () => { updateInfo(); showResult(); renderPhases(); });
+
+function updateInfo() {
+  if (!S.nFrames) return;
+  const userFps = +$("fps").value || 0;
+  $("vinfo").innerHTML =
+    `Файл: <b>${esc(S.fileName)}</b> · ${video.videoWidth}×${video.videoHeight} · длительность в файле <b>${video.duration.toFixed(2)} с</b><br>` +
+    `Программа видит: <b>${S.nFrames} кадров</b>, частота в файле <b>${S.containerFps} кадр/с</b>. ` +
+    `Для расчёта времени используется частота съёмки <b>${userFps} кадр/с</b>` +
+    (userFps ? ` → реальная длительность записи ≈ <b>${(S.nFrames / userFps).toFixed(2)} с</b>.` : ".");
+  const w = $("vwarn");
+  if (userFps && Math.abs(S.containerFps - userFps) / userFps > 0.05) {
+    w.hidden = false;
+    w.textContent = S.containerFps < userFps
+      ? `Частота в файле (${S.containerFps}) меньше частоты съёмки (${userFps}). Так бывает, когда iPhone сохраняет slo-mo как замедленное видео: каждый кадр всё равно равен 1/${userFps} с, если прыжок попал в замедленную часть. Если снимали обычное видео — укажите ${S.containerFps}.`
+      : `Частота в файле (${S.containerFps}) больше указанной частоты съёмки (${userFps}). Проверьте поле «частота съёмки».`;
+  } else w.hidden = true;
+}
+
+// Частота кадров в файле: проигрываем кусок замедленно и смотрим шаг между метками времени кадров
+async function measureFps() {
+  const fallback = +$("fps").value || 30;
+  if (!("requestVideoFrameCallback" in HTMLVideoElement.prototype)) return fallback;
+  const times = [];
+  const rate = 0.0625;
+  try {
+    video.currentTime = 0; await once(video, "seeked", 2000);
+    video.playbackRate = rate;
+    await new Promise(res => {
+      let stop = false;
+      const t0 = performance.now();
+      const cb = (now, md) => {
+        times.push(md.mediaTime);
+        if (times.length >= 40 || performance.now() - t0 > 4000) { stop = true; res(); return; }
+        if (!stop) video.requestVideoFrameCallback(cb);
+      };
+      video.requestVideoFrameCallback(cb);
+      video.play().catch(res);
+      setTimeout(res, 4500);
+    });
+  } catch (e) {}
+  video.pause(); video.playbackRate = 1;
+  const d = [];
+  for (let i = 1; i < times.length; i++) { const x = times[i] - times[i - 1]; if (x > 1e-5) d.push(x); }
+  if (d.length < 5) return fallback;
+  d.sort((a, b) => a - b);
+  const dt = d[Math.floor(d.length * 0.2)];
+  const fps = 1 / dt;
+  const common = [24, 25, 30, 48, 50, 60, 100, 120, 240, 960];
+  const near = common.find(c => Math.abs(c - fps) / c < 0.04);
+  return near || Math.round(fps * 100) / 100;
+}
+
+/* ---------------- переход по кадрам ---------------- */
+let seekChain = Promise.resolve();
+function gotoFrame(i) {
+  i = Math.max(0, Math.min(S.nFrames - 1, Math.round(i)));
+  S.frame = i;
+  seekChain = seekChain.then(() => seekTo(i)).then(() => { if (S.frame === i) drawView(); });
+  $("seek").value = i;
+  $("finfo").textContent = `Кадр ${i} из ${S.nFrames - 1} · ${(i / (+$("fps").value || S.containerFps) * 1000).toFixed(0)} мс`;
+  drawChart();
+  return seekChain;
+}
+async function seekTo(i) {
+  const t = (i + 0.5) / S.containerFps;
+  if (Math.abs(video.currentTime - t) < 1e-6 && !video.seeking) return;
+  video.currentTime = Math.min(t, video.duration - 1e-4);
+  await once(video, "seeked", 3000);
+  if ("requestVideoFrameCallback" in video) {
+    await Promise.race([new Promise(r => video.requestVideoFrameCallback(() => r())), sleep(80)]);
+  }
+}
+function once(el, ev, timeout) {
+  return new Promise(res => {
+    const h = () => { el.removeEventListener(ev, h); res(); };
+    el.addEventListener(ev, h);
+    if (timeout) setTimeout(h, timeout);
+  });
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+$("seek").addEventListener("input", e => gotoFrame(+e.target.value));
+$("b10").onclick = () => gotoFrame(S.frame - 10);
+$("b1").onclick = () => gotoFrame(S.frame - 1);
+$("f1").onclick = () => gotoFrame(S.frame + 1);
+$("f10").onclick = () => gotoFrame(S.frame + 10);
+$("goTo").onclick = () => S.takeoff != null && gotoFrame(S.takeoff);
+$("goLd").onclick = () => S.landing != null && gotoFrame(S.landing);
+$("setTo").onclick = () => { S.takeoff = S.frame; showResult(); renderPhases(); drawChart(); drawView(); };
+$("setLd").onclick = () => { S.landing = S.frame; showResult(); renderPhases(); drawChart(); drawView(); };
+document.addEventListener("keydown", e => {
+  if ($("player").hidden || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && document.activeElement.type !== "range") return;
+  if (e.key === "ArrowLeft") { e.preventDefault(); gotoFrame(S.frame - (e.shiftKey ? 10 : 1)); }
+  if (e.key === "ArrowRight") { e.preventDefault(); gotoFrame(S.frame + (e.shiftKey ? 10 : 1)); }
+});
+
+/* ---------------- отрисовка ---------------- */
+function drawView() {
+  const W = view.width, H = view.height;
+  vctx.drawImage(video, 0, 0, W, H);
+  const d = S.data[S.frame];
+  const lw = Math.max(2, W / 300);
+  if (S.ground != null) {
+    vctx.strokeStyle = "rgba(255,210,0,.9)"; vctx.lineWidth = lw; vctx.setLineDash([lw * 4, lw * 3]);
+    vctx.beginPath(); vctx.moveTo(0, S.ground * H); vctx.lineTo(W, S.ground * H); vctx.stroke(); vctx.setLineDash([]);
+  }
+  if (d) {
+    for (const [k, p] of Object.entries(d.pts)) {
+      vctx.fillStyle = +k >= 31 ? "#00e5ff" : "#ff4fd8";
+      vctx.beginPath(); vctx.arc(p.x * W, p.y * H, lw * 2.5, 0, 7); vctx.fill();
+    }
+  }
+  const tag = S.frame === S.takeoff ? ["ОТРЫВ", "#d9480f"] : S.frame === S.landing ? ["ПРИЗЕМЛЕНИЕ", "#2b8a3e"] : null;
+  if (tag) {
+    const fs = Math.max(16, W / 22);
+    vctx.font = `700 ${fs}px system-ui,sans-serif`;
+    const tw = vctx.measureText(tag[0]).width;
+    vctx.fillStyle = tag[1]; vctx.fillRect(10, 10, tw + fs, fs * 1.6);
+    vctx.fillStyle = "#fff"; vctx.fillText(tag[0], 10 + fs / 2, 10 + fs * 1.15);
+  }
+}
+
+function drawChart() {
+  const dpr = window.devicePixelRatio || 1;
+  const W = chart.clientWidth, H = 120;
+  chart.width = W * dpr; chart.height = H * dpr;
+  cctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cctx.clearRect(0, 0, W, H);
+  if (!S.nFrames) return;
+  const x = i => (i / Math.max(1, S.nFrames - 1)) * (W - 10) + 5;
+  const pts = [];
+  for (let i = 0; i < S.nFrames; i++) if (S.data[i]) pts.push([i, S.data[i].y]);
+  cctx.fillStyle = "rgba(100,107,117,.10)";
+  for (const p of S.phases) cctx.fillRect(x(p.takeoff), 0, x(p.landing) - x(p.takeoff), H);
+  if (S.takeoff != null && S.landing != null) {
+    cctx.fillStyle = "rgba(31,111,235,.16)";
+    cctx.fillRect(x(S.takeoff), 0, x(S.landing) - x(S.takeoff), H);
+  }
+  if (pts.length > 1) {
+    const g = S.ground ?? Math.max(...pts.map(p => p[1]));
+    const hs = pts.map(p => g - p[1]);
+    const mx = Math.max(0.02, ...hs);
+    const y = h => H - 14 - (h / mx) * (H - 28);
+    cctx.strokeStyle = "#c3c9d1"; cctx.beginPath(); cctx.moveTo(0, y(0)); cctx.lineTo(W, y(0)); cctx.stroke();
+    cctx.strokeStyle = "#1f6feb"; cctx.lineWidth = 1.5; cctx.beginPath();
+    pts.forEach((p, k) => { const yy = y(hs[k]); k ? cctx.lineTo(x(p[0]), yy) : cctx.moveTo(x(p[0]), yy); });
+    cctx.stroke();
+    cctx.fillStyle = "#646b75"; cctx.font = "11px system-ui"; cctx.fillText("высота ступней над полом", 6, 12);
+  } else {
+    cctx.fillStyle = "#646b75"; cctx.font = "12px system-ui";
+    cctx.fillText("Здесь появится график после автоматического поиска", 8, 64);
+  }
+  const mark = (i, c) => { if (i == null) return; cctx.strokeStyle = c; cctx.lineWidth = 2; cctx.beginPath(); cctx.moveTo(x(i), 0); cctx.lineTo(x(i), H); cctx.stroke(); };
+  mark(S.takeoff, "#d9480f"); mark(S.landing, "#2b8a3e");
+  cctx.strokeStyle = "#1a1d21"; cctx.lineWidth = 1; cctx.setLineDash([3, 3]);
+  cctx.beginPath(); cctx.moveTo(x(S.frame), 0); cctx.lineTo(x(S.frame), H); cctx.stroke(); cctx.setLineDash([]);
+}
+chart.addEventListener("click", e => {
+  if (!S.nFrames) return;
+  const r = chart.getBoundingClientRect();
+  gotoFrame(((e.clientX - r.left - 5) / (r.width - 10)) * (S.nFrames - 1));
+});
+window.addEventListener("resize", drawChart);
+
+/* ---------------- MediaPipe ---------------- */
+async function getLandmarker() {
+  const m = $("model").value;
+  if (S.landmarker && S.landmarkerModel === m) return S.landmarker;
+  if (S.landmarker) { S.landmarker.close(); S.landmarker = null; }
+  $("astatus").textContent = "Загружаю MediaPipe и модель позы (первый раз может занять до минуты)…";
+  const { FilesetResolver, PoseLandmarker } = await import(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}/vision_bundle.mjs`);
+  const fileset = await FilesetResolver.forVisionTasks(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}/wasm`);
+  const opts = d => ({
+    baseOptions: { modelAssetPath: MODELS[m], delegate: d },
+    runningMode: "VIDEO", numPoses: 1,
+    minPoseDetectionConfidence: 0.4, minPosePresenceConfidence: 0.4, minTrackingConfidence: 0.4,
+  });
+  try { S.landmarker = await PoseLandmarker.createFromOptions(fileset, opts("GPU")); }
+  catch (e) { S.landmarker = await PoseLandmarker.createFromOptions(fileset, opts("CPU")); }
+  S.landmarkerModel = m;
+  return S.landmarker;
+}
+
+let mpTs = 0;
+async function analyzeFrame(lm, i) {
+  if (S.data[i] !== undefined) return;
+  await seekTo(i);
+  mpTs += 10;
+  const r = lm.detectForVideo(video, mpTs);
+  const L = r.landmarks && r.landmarks[0];
+  if (!L) { S.data[i] = null; return; }
+  const pts = {}; let y = -Infinity;
+  for (const k of FOOT) { pts[k] = { x: L[k].x, y: L[k].y }; y = Math.max(y, L[k].y); }
+  const yL = Math.max(L[29].y, L[31].y), yR = Math.max(L[30].y, L[32].y);
+  // масштаб тела: средняя длина голени (колено–лодыжка)
+  const shin = (Math.hypot(L[25].x - L[27].x, L[25].y - L[27].y) + Math.hypot(L[26].x - L[28].x, L[26].y - L[28].y)) / 2;
+  S.data[i] = { y, yL, yR, scale: shin, pts };
+}
+
+$("analyze").onclick = async () => {
+  if (S.busy || !S.nFrames) return;
+  S.busy = true; S.cancel = false;
+  $("analyze").disabled = true; $("cancel").hidden = false; $("prog").hidden = false;
+  const t0 = performance.now();
+  try {
+    const lm = await getLandmarker();
+    // 1) грубый проход: примерно 60 кадров на секунду реального времени
+    const step = Math.max(1, Math.round(S.containerFps / 60));
+    const coarse = [];
+    for (let i = 0; i < S.nFrames; i += step) coarse.push(i);
+    await runFrames(lm, coarse, "Грубый проход");
+    let phases = detectPhases();
+    if (!phases.length) throw new Error("Не нашёл ни одной фазы полёта. Проверьте, что ступни видны во всём видео, или отметьте кадры вручную.");
+    // 2) уточнение: каждый кадр вокруг отрыва и приземления ВСЕХ найденных фаз
+    if (step > 1) {
+      const fine = new Set();
+      const pad = step * 3;
+      for (const ph of phases) for (const c of [ph.takeoff, ph.landing])
+        for (let i = c - pad; i <= c + pad; i++) if (i >= 0 && i < S.nFrames) fine.add(i);
+      await runFrames(lm, [...fine].sort((a, b) => a - b), "Уточнение по каждому кадру");
+      const again = detectPhases();
+      if (again.length) phases = again;
+    }
+    S.phases = phases;
+    // прыжок = самая длинная фаза полёта (шаги разбега короче)
+    let best = 0;
+    phases.forEach((p, k) => { if (flightFrames(p) > flightFrames(phases[best])) best = k; });
+    S.autoPhase = best;
+    selectPhase(best);
+    $("astatus").textContent = `Готово за ${((performance.now() - t0) / 1000).toFixed(1)} с. Найдено фаз полёта: ${phases.length}. Самая длинная выбрана как прыжок — проверьте кадры кнопками «Перейти к…», при необходимости выберите другую фазу в списке или поправьте вручную.`;
+    await gotoFrame(S.takeoff);
+  } catch (e) {
+    $("astatus").textContent = S.cancel ? "Остановлено." : (e.message || String(e));
+    console.error(e);
+  } finally {
+    S.busy = false; $("analyze").disabled = false; $("cancel").hidden = true; $("prog").hidden = true;
+    drawChart(); drawView();
+  }
+};
+$("cancel").onclick = () => { S.cancel = true; };
+
+async function runFrames(lm, list, label) {
+  const todo = list.filter(i => S.data[i] === undefined);
+  $("prog").max = todo.length || 1;
+  for (let k = 0; k < todo.length; k++) {
+    if (S.cancel) throw new Error("cancel");
+    await analyzeFrame(lm, todo[k]);
+    if (k % 5 === 0 || k === todo.length - 1) {
+      $("prog").value = k + 1;
+      $("astatus").textContent = `${label}: кадр ${k + 1} из ${todo.length}`;
+      S.frame = todo[k]; $("seek").value = S.frame;
+      drawView();
+      if (k % 20 === 0) drawChart();
+      await sleep(0);
+    }
+  }
+}
+
+/* ---------------- поиск отрыва и приземления ---------------- */
+function median(a) { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; }
+function pct(a, p) { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(s.length * p))]; }
+
+// Возвращает ВСЕ фазы полёта: [{takeoff, landing, ground, foot}], отсортированные по времени.
+// takeoff = последний кадр касания (толчковая стопа ещё на полу), landing = первый кадр касания любой стопой.
+function detectPhases() {
+  const smp = [];
+  for (let i = 0; i < S.nFrames; i++) if (S.data[i]) smp.push({ i, y: S.data[i].y, s: S.data[i].scale });
+  if (smp.length < 10) return [];
+  const fps = S.containerFps;
+  const scale = median(smp.map(p => p.s));
+  // порог «в воздухе» ниже, чем для одиночного прыжка: в беговом шаге стопы поднимаются над полом невысоко
+  const thr = Math.max(0.008, 0.10 * scale);
+  const lowThr = Math.max(0.004, 0.04 * scale);  // порог точного касания
+
+  // уровень пола считаем «скользящим» (±1 с): при разбеге человек приближается/удаляется и пол на кадре смещается
+  const halfWin = Math.round(fps * 1.0);
+  for (const p of smp) p.g = pct(smp.filter(q => Math.abs(q.i - p.i) <= halfWin).map(q => q.y), 0.85);
+  for (const p of smp) p.air = p.y < p.g - thr;
+
+  // все непрерывные отрезки «в воздухе» (минимум 2 образца подряд, чтобы не ловить дрожание точек)
+  const segs = [];
+  let cur = null;
+  for (let k = 0; k < smp.length; k++) {
+    if (smp[k].air) { if (cur) cur.e = k; else cur = { s: k, e: k }; }
+    else if (cur) { segs.push(cur); cur = null; }
+  }
+  if (cur) segs.push(cur);
+
+  const win = Math.round(fps * 0.35);
+  const lim = Math.max(2, Math.round(fps / 80));
+  const fitRoot = pts => {
+    if (pts.length < 3) return null;
+    const n = pts.length, mx = pts.reduce((s, p) => s + p[0], 0) / n, my = pts.reduce((s, p) => s + p[1], 0) / n;
+    let sxy = 0, sxx = 0; for (const [x, y] of pts) { sxy += (x - mx) * (y - my); sxx += (x - mx) ** 2; }
+    if (!sxx || !sxy) return null; const a = sxy / sxx; return mx - my / a;
+  };
+
+  const phases = [];
+  for (const sg of segs) {
+    if (sg.e - sg.s < 1) continue;
+    const a = smp[sg.s], b = smp[sg.e];
+    const before = smp.filter(p => p.i < a.i && p.i >= a.i - win && !p.air);
+    const after = smp.filter(p => p.i > b.i && p.i <= b.i + win && !p.air);
+    if (!before.length || !after.length) continue;      // полёт обрезан началом или концом видео
+    const gTo = before.length >= 3 ? median(before.slice(-8).map(p => p.y)) : a.g;
+    const gLd = after.length >= 3 ? median(after.slice(0, 8).map(p => p.y)) : b.g;
+
+    // отрыв: последний кадр перед полётом, где стопа ещё у пола
+    let takeoff = before[before.length - 1].i;
+    for (const p of before) if (p.y >= gTo - lowThr) takeoff = p.i;
+    // приземление: первый кадр после полёта, где стопа снова у пола
+    let landing = after[0].i;
+    for (const p of after) if (p.y >= gLd - lowThr) { landing = p.i; break; }
+
+    // уточнение: продолжаем линию подъёма/спуска стопы до уровня пола (порог всегда немного «опаздывает»)
+    const up = smp.filter(p => p.i > takeoff && p.i <= takeoff + 1 + lim * 3).map(p => [p.i, gTo - p.y]);
+    const r1 = fitRoot(up);
+    if (r1 != null && r1 < takeoff + 1 && r1 > takeoff - lim) takeoff = Math.ceil(r1) - 1;
+    const down = smp.filter(p => p.i < landing && p.i >= landing - lim * 3).map(p => [p.i, gLd - p.y]);
+    const r2 = fitRoot(down);
+    if (r2 != null && r2 > landing - lim - 1 && r2 < landing) landing = Math.ceil(r2);
+    if (landing - takeoff < 2) continue;
+    phases.push({ takeoff, landing, ground: (gTo + gLd) / 2, foot: takeoffFoot(takeoff, lowThr) });
+  }
+  // склеиваем дубликаты (одна и та же фаза, найденная дважды из-за дрожания точек)
+  return phases.filter((p, k) => !k || p.takeoff >= phases[k - 1].landing);
+}
+
+// Какая стопа последней касалась пола в кадре отрыва (у неё y больше — она ниже)
+function takeoffFoot(i, tol) {
+  let d = S.data[i];
+  for (let k = 1; !d && k < 10; k++) d = S.data[i - k] || S.data[i + k];
+  if (!d || d.yL == null) return "";
+  if (Math.abs(d.yL - d.yR) < tol) return "обе";
+  return d.yL > d.yR ? "левая" : "правая";
+}
+const flightFrames = p => p.landing - p.takeoff - 1;
+
+/* ---------------- список фаз полёта ---------------- */
+function selectPhase(k) {
+  const p = S.phases[k]; if (!p) return;
+  S.phaseSel = k; S.ground = p.ground; S.takeoff = p.takeoff; S.landing = p.landing;
+  showResult(); renderPhases(); drawChart(); drawView();
+}
+function renderPhases() {
+  const box = $("phases");
+  if (!S.phases.length) { box.hidden = true; return; }
+  box.hidden = false;
+  const fps = +$("fps").value || S.containerFps;
+  const manual = S.phaseSel != null && (S.takeoff !== S.phases[S.phaseSel].takeoff || S.landing !== S.phases[S.phaseSel].landing);
+  $("phbody").innerHTML = S.phases.map((p, k) => {
+    const n = flightFrames(p), t = n / fps;
+    const sel = k === S.phaseSel;
+    return `<tr class="${sel ? "best" : ""}">
+      <td>${k + 1}</td>
+      <td class="n">${p.takeoff} → ${p.landing}</td>
+      <td class="n">${n}</td><td class="n">${(t * 1000).toFixed(0)}</td><td class="n">${(G * t * t / 8 * 100).toFixed(1)}</td>
+      <td>${esc(p.foot || "—")}</td>
+      <td>${k === S.autoPhase ? "самая длинная" : ""}${sel && manual ? " · кадры поправлены вручную" : ""}</td>
+      <td>${sel ? "<b>выбрана</b>" : `<button data-ph="${k}">Выбрать</button>`} <button data-phgo="${k}">Смотреть</button></td>
+    </tr>`;
+  }).join("");
+}
+$("phbody").addEventListener("click", e => {
+  const s = e.target.closest("[data-ph]"), g = e.target.closest("[data-phgo]");
+  if (s) { selectPhase(+s.dataset.ph); gotoFrame(S.takeoff); }
+  if (g) gotoFrame(S.phases[+g.dataset.phgo].takeoff);
+});
+
+/* ---------------- результат ---------------- */
+function calc() {
+  const fps = +$("fps").value;
+  if (S.takeoff == null || S.landing == null || !fps || S.landing - S.takeoff < 2) return null;
+  const frames = S.landing - S.takeoff - 1;   // кадры, где обе стопы в воздухе
+  const t = frames / fps;
+  return { frames, fps, ms: t * 1000, cm: G * t * t / 8 * 100 };
+}
+function showResult() {
+  const r = calc();
+  $("rt").textContent = r ? `${r.ms.toFixed(0)} мс` : "—";
+  $("rh").textContent = r ? `${r.cm.toFixed(1)} см` : "—";
+  $("rf").innerHTML = (S.takeoff != null ? `<span class="tag to">отрыв ${S.takeoff}</span> ` : "") +
+                      (S.landing != null ? `<span class="tag ld">приземл. ${S.landing}</span>` : "") || "—";
+  $("save").disabled = !r;
+  if (S.takeoff != null && S.landing != null && S.landing - S.takeoff < 2)
+    $("rt").textContent = "приземление должно быть позже отрыва";
+}
+
+function resetAnalysis() {
+  S.data = []; S.ground = null; S.takeoff = null; S.landing = null; S.frame = 0;
+  S.phases = []; S.phaseSel = null; S.autoPhase = null;
+  $("astatus").textContent = ""; showResult(); renderPhases();
+}
+
+/* ---------------- таблица попыток ---------------- */
+let attempts = [];
+try { attempts = JSON.parse(localStorage.getItem("jump-attempts") || "[]"); } catch (e) {}
+function store() { try { localStorage.setItem("jump-attempts", JSON.stringify(attempts)); } catch (e) {} }
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+function renderTable() {
+  const best = attempts.length ? Math.max(...attempts.map(a => a.cm)) : null;
+  $("tbody").innerHTML = attempts.map((a, k) => `
+    <tr class="${a.cm === best ? "best" : ""}">
+      <td>${k + 1}</td><td>${esc(a.name || "—")}</td><td>${esc(a.type)}</td><td>${esc(a.file)}</td>
+      <td class="n">${a.frames}</td><td class="n">${a.fps}</td>
+      <td class="n">${a.ms.toFixed(0)}</td><td class="n">${a.cm.toFixed(1)}</td>
+      <td><button data-del="${k}" title="Удалить">✕</button></td>
+    </tr>`).join("");
+  if (attempts.length) {
+    const avg = attempts.reduce((s, a) => s + a.cm, 0) / attempts.length;
+    $("tinfo").textContent = `Лучшая: ${best.toFixed(1)} см · средняя: ${avg.toFixed(1)} см · попыток: ${attempts.length}. Таблица хранится в этом браузере.`;
+  } else $("tinfo").textContent = "Пока пусто. После замера нажмите «Добавить в таблицу попыток».";
+}
+$("save").onclick = () => {
+  const r = calc(); if (!r) return;
+  attempts.push({ name: $("aname").value.trim(), type: $("jtype").value, file: S.fileName,
+    frames: r.frames, fps: r.fps, ms: r.ms, cm: r.cm, takeoff: S.takeoff, landing: S.landing, date: new Date().toISOString() });
+  store(); renderTable();
+};
+$("tbody").addEventListener("click", e => {
+  const b = e.target.closest("[data-del]"); if (!b) return;
+  attempts.splice(+b.dataset.del, 1); store(); renderTable();
+});
+let clearArmed = false;
+$("clear").onclick = () => {
+  if (!attempts.length) return;
+  if (!clearArmed) { clearArmed = true; $("clear").textContent = "Точно очистить?"; setTimeout(() => { clearArmed = false; $("clear").textContent = "Очистить"; }, 3000); return; }
+  attempts = []; store(); renderTable(); clearArmed = false; $("clear").textContent = "Очистить";
+};
+$("copycsv").onclick = async () => {
+  const head = "№;Имя;Тип;Файл;Кадров;кадр/с;Время, мс;Высота, см";
+  const rows = attempts.map((a, k) => [k + 1, a.name, a.type, a.file, a.frames, a.fps, a.ms.toFixed(0), a.cm.toFixed(1).replace(".", ",")].join(";"));
+  const txt = [head, ...rows].join("\n");
+  try { await navigator.clipboard.writeText(txt); $("copycsv").textContent = "Скопировано"; }
+  catch (e) { $("copycsv").textContent = "Не удалось скопировать"; }
+  setTimeout(() => $("copycsv").textContent = "Копировать таблицу", 1500);
+};
+
+renderTable(); showResult(); drawChart();</script>
+</body>
+</html>
