@@ -46,6 +46,14 @@
   .tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:12px;font-weight:600}
   .tag.to{background:#fde8dd;color:var(--to)} .tag.ld{background:#e3f4e6;color:var(--ld)}
   .frameinfo{font-variant-numeric:tabular-nums;font-weight:600}
+  #thumbs{display:grid;gap:6px}
+  .thumbs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+  @media (max-width:640px){.thumbs{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .thumbs figure{margin:0;cursor:pointer}
+  .thumbs canvas{width:100%;display:block;border-radius:6px;border:3px solid var(--line);background:#000}
+  .thumbs figure.to canvas{border-color:var(--to)} .thumbs figure.ld canvas{border-color:var(--ld)}
+  .thumbs figcaption{font-size:12px;color:var(--muted);text-align:center;margin-top:2px}
+  .thumbs figure.to figcaption{color:var(--to);font-weight:700} .thumbs figure.ld figcaption{color:var(--ld);font-weight:700}
 </style>
 </head>
 <body>
@@ -91,7 +99,7 @@
       <button id="goTo">Перейти к отрыву</button>
       <button id="goLd">Перейти к приземлению</button>
     </div>
-    <div class="info">Кадр отрыва — последний кадр, где стопа толчковой ноги ещё касается пола. Кадр приземления — первый кадр, где любая стопа снова коснулась пола. На ПК работают стрелки ← → (с Shift — по 10 кадров).</div>
+    <div class="info">Кадр отрыва — первый кадр, где обе стопы уже оторвались от пола. Кадр приземления — первый кадр, где любая стопа снова коснулась пола. На ПК работают стрелки ← → (с Shift — по 10 кадров).</div>
     <div class="row">
       <button class="main" id="analyze">Найти отрыв и приземление автоматически</button>
       <button id="cancel" hidden>Остановить</button>
@@ -116,7 +124,16 @@
       <div><div class="u">Высота прыжка</div><div class="n" id="rh">—</div></div>
       <div><div class="u">Кадры</div><div class="n" id="rf" style="font-size:20px">—</div></div>
     </div>
-    <div class="info">h = g·t²/8, g = 9,81 м/с². Время t = (кадр приземления − кадр отрыва − 1) ÷ частота съёмки — то есть число кадров, где обе стопы в воздухе. Сам момент отрыва лежит между кадром отрыва и следующим, момент касания — между предыдущим кадром и кадром приземления, поэтому в среднем это и есть точное время полёта.</div>
+    <div id="thumbs" hidden>
+      <div class="info">Проверьте глазами (увеличено у ступней, жёлтая линия — уровень пола). Слева: последний кадр на полу и кадр отрыва. Справа: последний кадр в воздухе и кадр приземления. Нажмите на картинку, чтобы открыть этот кадр.</div>
+      <div class="thumbs">
+        <figure><canvas></canvas><figcaption></figcaption></figure>
+        <figure><canvas></canvas><figcaption></figcaption></figure>
+        <figure><canvas></canvas><figcaption></figcaption></figure>
+        <figure><canvas></canvas><figcaption></figcaption></figure>
+      </div>
+    </div>
+    <div class="info">h = g·t²/8, g = 9,81 м/с². Время t = (кадр приземления − кадр отрыва) ÷ частота съёмки — то есть число кадров, где обе стопы в воздухе.</div>
     <div class="row">
       <input type="text" id="aname" placeholder="Имя или заметка" style="flex:1;min-width:160px">
       <button class="main" id="save">Добавить в таблицу попыток</button>
@@ -158,6 +175,7 @@ const S = {
   ground: null,        // уровень пола (норм. координата y)
   takeoff: null, landing: null,
   phases: [], phaseSel: null, autoPhase: null,   // все найденные фазы полёта
+  sig: null,           // сигнал «высота нижней стопы над полом» после заполнения пропусков (для графика)
   busy: false, cancel: false, landmarker: null, landmarkerModel: "",
 };
 
@@ -182,7 +200,12 @@ $("file").addEventListener("change", async e => {
   view.width = video.videoWidth; view.height = video.videoHeight;
   $("player").hidden = false; $("result").hidden = false;
   $("vinfo").textContent = "Определяю частоту кадров в файле…";
-  S.containerFps = await measureFps();
+  S.fileFps = await measureFps();
+  // некоторые программы (Telegram, экспорт «замедленного» видео) повторяют каждый кадр несколько раз —
+  // считаем только настоящие (неповторяющиеся) кадры
+  $("vinfo").textContent = "Проверяю, нет ли в файле повторяющихся кадров…";
+  S.dup = await detectRepeat(S.fileFps);
+  S.containerFps = S.fileFps / S.dup;
   S.nFrames = Math.max(1, Math.round(video.duration * S.containerFps));
   $("seek").max = S.nFrames - 1;
   S.data = new Array(S.nFrames).fill(undefined);
@@ -196,7 +219,9 @@ function updateInfo() {
   const userFps = +$("fps").value || 0;
   $("vinfo").innerHTML =
     `Файл: <b>${esc(S.fileName)}</b> · ${video.videoWidth}×${video.videoHeight} · длительность в файле <b>${video.duration.toFixed(2)} с</b><br>` +
-    `Программа видит: <b>${S.nFrames} кадров</b>, частота в файле <b>${S.containerFps} кадр/с</b>. ` +
+    (S.dup > 1
+      ? `В файле ${S.fileFps} кадр/с, но <b>каждый кадр повторён ${S.dup} раз</b> (так сохраняет Telegram или экспорт замедленного видео) — программа считает только настоящие кадры: <b>${S.nFrames} кадров</b>, <b>${+S.containerFps.toFixed(2)} разных кадров на секунду файла</b>. `
+      : `Программа видит: <b>${S.nFrames} кадров</b>, частота в файле <b>${S.containerFps} кадр/с</b>. `) +
     `Для расчёта времени используется частота съёмки <b>${userFps} кадр/с</b>` +
     (userFps ? ` → реальная длительность записи ≈ <b>${(S.nFrames / userFps).toFixed(2)} с</b>.` : ".");
   const w = $("vwarn");
@@ -242,6 +267,45 @@ async function measureFps() {
   return near || Math.round(fps * 100) / 100;
 }
 
+// Сколько раз подряд повторяется каждый кадр (1 — повторов нет). Смотрим 2 участка по 24 соседних кадра.
+async function detectRepeat(fps) {
+  try {
+    const c = document.createElement("canvas");
+    c.width = 64; c.height = Math.max(16, Math.round(64 * video.videoHeight / video.videoWidth));
+    const x = c.getContext("2d", { willReadFrequently: true });
+    const n = Math.round(video.duration * fps);
+    const grab = async i => {
+      video.currentTime = Math.min((i + 0.5) / fps, video.duration - 1e-4);
+      await once(video, "seeked", 2000);
+      if ("requestVideoFrameCallback" in video) await Promise.race([new Promise(r => video.requestVideoFrameCallback(() => r())), sleep(60)]);
+      x.drawImage(video, 0, 0, c.width, c.height);
+      return x.getImageData(0, 0, c.width, c.height).data;
+    };
+    const runs = [];
+    for (const at of [0.3, 0.6]) {
+      const s0 = Math.floor(n * at), ds = [];
+      let prev = await grab(s0);
+      for (let i = s0 + 1; i < Math.min(n, s0 + 25); i++) {
+        const cur = await grab(i); let d = 0;
+        for (let p = 0; p < cur.length; p += 4) d += Math.abs(cur[p] - prev[p]) + Math.abs(cur[p + 1] - prev[p + 1]);
+        ds.push(d); prev = cur;
+      }
+      runs.push(ds);
+    }
+    const all = runs.flat(); if (all.length < 16) return 1;
+    const p90 = pct(all, 0.9); if (!(p90 > 0)) return 1;
+    const gaps = []; let nCh = 0;
+    for (const ds of runs) {
+      let last = -1;
+      ds.forEach((d, j) => { if (d > 0.2 * p90) { nCh++; if (last >= 0) gaps.push(j - last); last = j; } });
+    }
+    if (nCh >= 0.6 * all.length || gaps.length < 2) return 1;
+    const r = median(gaps);
+    if (r < 2 || r > 16 || gaps.filter(g => g === r).length < 0.6 * gaps.length) return 1;
+    return r;
+  } catch (e) { return 1; }
+}
+
 /* ---------------- переход по кадрам ---------------- */
 let seekChain = Promise.resolve();
 function gotoFrame(i) {
@@ -278,8 +342,8 @@ $("f1").onclick = () => gotoFrame(S.frame + 1);
 $("f10").onclick = () => gotoFrame(S.frame + 10);
 $("goTo").onclick = () => S.takeoff != null && gotoFrame(S.takeoff);
 $("goLd").onclick = () => S.landing != null && gotoFrame(S.landing);
-$("setTo").onclick = () => { S.takeoff = S.frame; showResult(); renderPhases(); drawChart(); drawView(); };
-$("setLd").onclick = () => { S.landing = S.frame; showResult(); renderPhases(); drawChart(); drawView(); };
+$("setTo").onclick = () => { S.takeoff = S.frame; showResult(); renderPhases(); drawChart(); drawView(); renderThumbs(); };
+$("setLd").onclick = () => { S.landing = S.frame; showResult(); renderPhases(); drawChart(); drawView(); renderThumbs(); };
 document.addEventListener("keydown", e => {
   if ($("player").hidden || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && document.activeElement.type !== "range") return;
   if (e.key === "ArrowLeft") { e.preventDefault(); gotoFrame(S.frame - (e.shiftKey ? 10 : 1)); }
@@ -292,9 +356,10 @@ function drawView() {
   vctx.drawImage(video, 0, 0, W, H);
   const d = S.data[S.frame];
   const lw = Math.max(2, W / 300);
-  if (S.ground != null) {
+  const g = groundAt(S.frame);
+  if (g != null) {
     vctx.strokeStyle = "rgba(255,210,0,.9)"; vctx.lineWidth = lw; vctx.setLineDash([lw * 4, lw * 3]);
-    vctx.beginPath(); vctx.moveTo(0, S.ground * H); vctx.lineTo(W, S.ground * H); vctx.stroke(); vctx.setLineDash([]);
+    vctx.beginPath(); vctx.moveTo(0, g * H); vctx.lineTo(W, g * H); vctx.stroke(); vctx.setLineDash([]);
   }
   if (d) {
     for (const [k, p] of Object.entries(d.pts)) {
@@ -328,7 +393,20 @@ function drawChart() {
     cctx.fillStyle = "rgba(31,111,235,.16)";
     cctx.fillRect(x(S.takeoff), 0, x(S.landing) - x(S.takeoff), H);
   }
-  if (pts.length > 1) {
+  if (S.sig) {
+    // высота нижней стопы над полом (после заполнения пропусков); серые точки — заполненные кадры
+    const { idx, h, filled, thrA } = S.sig;
+    const mx = Math.max(thrA * 3, ...h);
+    const y = v => H - 14 - (Math.max(v, -thrA) / mx) * (H - 28);
+    cctx.strokeStyle = "#c3c9d1"; cctx.lineWidth = 1; cctx.beginPath(); cctx.moveTo(0, y(0)); cctx.lineTo(W, y(0)); cctx.stroke();
+    cctx.setLineDash([2, 3]); cctx.beginPath(); cctx.moveTo(0, y(thrA)); cctx.lineTo(W, y(thrA)); cctx.stroke(); cctx.setLineDash([]);
+    cctx.strokeStyle = "#1f6feb"; cctx.lineWidth = 1.5; cctx.beginPath();
+    idx.forEach((i, k) => { k ? cctx.lineTo(x(i), y(h[k])) : cctx.moveTo(x(i), y(h[k])); });
+    cctx.stroke();
+    cctx.fillStyle = "#9aa1ab";
+    idx.forEach((i, k) => { if (filled[k]) cctx.fillRect(x(i) - 1.5, y(h[k]) - 1.5, 3, 3); });
+    cctx.fillStyle = "#646b75"; cctx.font = "11px system-ui"; cctx.fillText("обе стопы над полом (серое — кадры, где стопы потеряны и заполнены)", 6, 12);
+  } else if (pts.length > 1) {
     const g = S.ground ?? Math.max(...pts.map(p => p[1]));
     const hs = pts.map(p => g - p[1]);
     const mx = Math.max(0.02, ...hs);
@@ -365,7 +443,7 @@ async function getLandmarker() {
   const opts = d => ({
     baseOptions: { modelAssetPath: MODELS[m], delegate: d },
     runningMode: "VIDEO", numPoses: 1,
-    minPoseDetectionConfidence: 0.4, minPosePresenceConfidence: 0.4, minTrackingConfidence: 0.4,
+    minPoseDetectionConfidence: 0.3, minPosePresenceConfidence: 0.3, minTrackingConfidence: 0.3,
   });
   try { S.landmarker = await PoseLandmarker.createFromOptions(fileset, opts("GPU")); }
   catch (e) { S.landmarker = await PoseLandmarker.createFromOptions(fileset, opts("CPU")); }
@@ -419,14 +497,18 @@ $("analyze").onclick = async () => {
     phases.forEach((p, k) => { if (flightFrames(p) > flightFrames(phases[best])) best = k; });
     S.autoPhase = best;
     selectPhase(best);
-    $("astatus").textContent = `Готово за ${((performance.now() - t0) / 1000).toFixed(1)} с. Найдено фаз полёта: ${phases.length}. Самая длинная выбрана как прыжок — проверьте кадры кнопками «Перейти к…», при необходимости выберите другую фазу в списке или поправьте вручную.`;
+    const P = phases[best];
+    $("astatus").textContent = `Готово за ${((performance.now() - t0) / 1000).toFixed(1)} с. Найдено фаз полёта: ${phases.length}. Самая длинная выбрана как прыжок. ` +
+      (P.still ? "Уровень пола взят по первым 0,5 с видео. " : "Уровень пола взят по кадрам прямо перед отрывом (в начале видео человек двигался). ") +
+      (P.nFill ? `Внимание: в полёте нейросеть теряла стопы в ${P.nFill} из ${P.nIn} проверенных кадров — они заполнены по соседним, проверьте картинки ниже. ` : "") +
+      "Проверьте кадры на картинках под результатом, при необходимости выберите другую фазу или поправьте вручную.";
     await gotoFrame(S.takeoff);
   } catch (e) {
     $("astatus").textContent = S.cancel ? "Остановлено." : (e.message || String(e));
     console.error(e);
   } finally {
     S.busy = false; $("analyze").disabled = false; $("cancel").hidden = true; $("prog").hidden = true;
-    drawChart(); drawView();
+    drawChart(); drawView(); renderThumbs();
   }
 };
 $("cancel").onclick = () => { S.cancel = true; };
@@ -451,89 +533,220 @@ async function runFrames(lm, list, label) {
 /* ---------------- поиск отрыва и приземления ---------------- */
 function median(a) { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; }
 function pct(a, p) { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(s.length * p))]; }
+function mad(a) { const m = median(a); return median(a.map(v => Math.abs(v - m))); }
+const realFps = () => +$("fps").value || S.containerFps;   // кадров файла на 1 с реального времени
 
-// Возвращает ВСЕ фазы полёта: [{takeoff, landing, ground, foot}], отсортированные по времени.
-// takeoff = последний кадр касания (толчковая стопа ещё на полу), landing = первый кадр касания любой стопой.
-function detectPhases() {
-  const smp = [];
-  for (let i = 0; i < S.nFrames; i++) if (S.data[i]) smp.push({ i, y: S.data[i].y, s: S.data[i].scale });
-  if (smp.length < 10) return [];
-  const fps = S.containerFps;
-  const scale = median(smp.map(p => p.s));
-  // порог «в воздухе» ниже, чем для одиночного прыжка: в беговом шаге стопы поднимаются над полом невысоко
-  const thr = Math.max(0.008, 0.10 * scale);
-  const lowThr = Math.max(0.004, 0.04 * scale);  // порог точного касания
-
-  // уровень пола считаем «скользящим» (±1 с): при разбеге человек приближается/удаляется и пол на кадре смещается
-  const halfWin = Math.round(fps * 1.0);
-  for (const p of smp) p.g = pct(smp.filter(q => Math.abs(q.i - p.i) <= halfWin).map(q => q.y), 0.85);
-  for (const p of smp) p.air = p.y < p.g - thr;
-
-  // все непрерывные отрезки «в воздухе» (минимум 2 образца подряд, чтобы не ловить дрожание точек)
-  const segs = [];
-  let cur = null;
-  for (let k = 0; k < smp.length; k++) {
-    if (smp[k].air) { if (cur) cur.e = k; else cur = { s: k, e: k }; }
-    else if (cur) { segs.push(cur); cur = null; }
+// Одиночный выброс: точка резко «прыгнула» в сторону от обоих соседей — считаем её пропуском
+function despike(y, lim) {
+  const v = []; y.forEach((t, k) => { if (t != null) v.push(k); });
+  const bad = [];
+  for (let j = 1; j < v.length - 1; j++) {
+    const d1 = y[v[j]] - y[v[j - 1]], d2 = y[v[j]] - y[v[j + 1]];
+    if (d1 * d2 > 0 && Math.min(Math.abs(d1), Math.abs(d2)) > lim) bad.push(v[j]);
   }
-  if (cur) segs.push(cur);
+  for (const k of bad) y[k] = null;
+}
+// Пропуски (нейросеть не нашла стопы) заполняем линейно по соседним кадрам. Возвращает флаги «заполнено».
+function fillGaps(y, idx) {
+  const filled = y.map(t => t == null);
+  let prev = -1;
+  for (let k = 0; k < y.length; k++) {
+    if (y[k] == null) continue;
+    if (prev < 0) for (let j = 0; j < k; j++) y[j] = y[k];
+    else for (let j = prev + 1; j < k; j++) y[j] = y[prev] + (y[k] - y[prev]) * (idx[j] - idx[prev]) / (idx[k] - idx[prev]);
+    prev = k;
+  }
+  if (prev < 0) return null;
+  for (let j = prev + 1; j < y.length; j++) y[j] = y[prev];
+  return filled;
+}
+// Уровень пола по кадрам [a, b]: самое «нижнее» устойчивое положение стопы (85-й процентиль y)
+function levelIn(y, idx, a, b) {
+  const v = []; for (let k = 0; k < idx.length; k++) if (idx[k] >= a && idx[k] <= b) v.push(y[k]);
+  return v.length >= 3 ? pct(v, 0.85) : null;
+}
+// Прямая по точкам [x, h] → где она пересекает h = 0 (sign: +1 подъём, −1 спуск)
+function fitRoot(pts, sign) {
+  if (pts.length < 3) return null;
+  const n = pts.length, mx = pts.reduce((s, p) => s + p[0], 0) / n, my = pts.reduce((s, p) => s + p[1], 0) / n;
+  let sxy = 0, sxx = 0; for (const [x, y] of pts) { sxy += (x - mx) * (y - my); sxx += (x - mx) ** 2; }
+  if (!sxx || sxy * sign <= 0) return null;
+  return mx - my / (sxy / sxx);
+}
 
-  const win = Math.round(fps * 0.35);
-  const lim = Math.max(2, Math.round(fps / 80));
-  const fitRoot = pts => {
-    if (pts.length < 3) return null;
-    const n = pts.length, mx = pts.reduce((s, p) => s + p[0], 0) / n, my = pts.reduce((s, p) => s + p[1], 0) / n;
-    let sxy = 0, sxx = 0; for (const [x, y] of pts) { sxy += (x - mx) * (y - my); sxx += (x - mx) ** 2; }
-    if (!sxx || !sxy) return null; const a = sxy / sxx; return mx - my / a;
-  };
+// Возвращает ВСЕ фазы полёта: [{takeoff, landing, ...}], по времени.
+// takeoff = первый кадр, где ОБЕ стопы выше уровня пола; landing = первый кадр, где ЛЮБАЯ стопа снова на нём.
+// Время полёта = (landing − takeoff) кадров. Все пороги — доли длины голени человека в кадре, не пиксели.
+function detectPhases() {
+  const idx = []; for (let i = 0; i < S.nFrames; i++) if (S.data[i] !== undefined) idx.push(i);
+  const n = idx.length, ok = idx.map(i => !!S.data[i]);
+  S.sig = null;
+  if (ok.filter(Boolean).length < 10) return [];
+  const sec = t => Math.max(1, Math.round(t * realFps()));
+  const standing = $("jtype").value === "С места";
+  const yL = idx.map(i => S.data[i] ? S.data[i].yL : null), yR = idx.map(i => S.data[i] ? S.data[i].yR : null);
+  const ys = [yL, yR];
 
+  // окно «человек стоит»: первые ~0,5 с видео
+  let w0 = []; for (let k = 0; k < n; k++) if (ok[k] && idx[k] < sec(0.5)) w0.push(k);
+  if (w0.length < 5) { w0 = []; for (let k = 0; k < n && w0.length < 8; k++) if (ok[k]) w0.push(k); }
+  // размер человека в кадре = длина голени (колено–лодыжка)
+  const scale = median((standing ? w0 : idx.map((_, k) => k).filter(k => ok[k])).map(k => S.data[idx[k]].scale));
+  if (!(scale > 0)) return [];
+
+  despike(yL, 0.3 * scale); despike(yR, 0.3 * scale);
+  const fL = fillGaps(yL, idx), fR = fillGaps(yR, idx);
+  if (!fL || !fR) return [];
+  const filled = fL.map((f, k) => f || fR[k]);
+
+  // дрожание точек у стоящего человека: порог «на полу» не меньше 3σ этого шума
+  const diffs = []; for (let j = 1; j < w0.length; j++) for (const y of ys) diffs.push(y[w0[j]] - y[w0[j - 1]]);
+  const sigma = diffs.length >= 4 ? 1.4826 * mad(diffs) / Math.SQRT2 : 0;
+  const thrC = Math.min(0.12 * scale, Math.max(0.03 * scale, 3 * sigma));   // стопа «на полу», если ниже
+  const thrA = Math.max(0.08 * scale, 2 * thrC);                           // стопа «точно в воздухе», если выше
+
+  // уровень пола по первым 0,5 с — отдельно для каждой стопы (из-за перспективы они на кадре на разной высоте)
+  const g0 = ys.map(y => median(w0.map(k => y[k])));
+  const still = standing && ys.every(y => mad(w0.map(k => y[k])) < 0.1 * scale);
+  const W = sec(standing ? 1.0 : 0.5);
+
+  // высота «нижней» стопы над полом: относительно пола до момента и пола после него
+  // (после прыжка человек может приземлиться в другом месте кадра — ближе или дальше от камеры)
+  const hBack = new Array(n), hFwd = new Array(n);
+  for (let k = 0; k < n; k++) {
+    let hb = Infinity, hf = Infinity;
+    for (let f = 0; f < 2; f++) {
+      const gb = still ? g0[f] : (levelIn(ys[f], idx, idx[k] - W, idx[k] - 1) ?? g0[f]);
+      const gf = levelIn(ys[f], idx, idx[k] + 1, idx[k] + W) ?? gb;
+      hb = Math.min(hb, gb - ys[f][k]); hf = Math.min(hf, gf - ys[f][k]);
+    }
+    hBack[k] = hb; hFwd[k] = hf;
+  }
+  const air = idx.map((_, k) => Math.min(hBack[k], hFwd[k]));
+  S.sig = { idx, h: air, filled, thrA, thrC, scale, still };
+
+  // все отрезки «обе стопы в воздухе»: вход выше thrA, выход ниже thrC (не обрываем полёт из-за дрожания)
+  const segs = []; let cur = null;
+  for (let k = 0; k < n; k++) {
+    if (!cur) { if (air[k] > thrA) cur = { s: k, e: k }; }
+    else if (air[k] > thrC) cur.e = k;
+    else { segs.push(cur); cur = null; }
+  }
+
+  const lim = Math.max(2, Math.round(S.containerFps / 80));
+  const near = sec(0.35);
   const phases = [];
   for (const sg of segs) {
-    if (sg.e - sg.s < 1) continue;
-    const a = smp[sg.s], b = smp[sg.e];
-    const before = smp.filter(p => p.i < a.i && p.i >= a.i - win && !p.air);
-    const after = smp.filter(p => p.i > b.i && p.i <= b.i + win && !p.air);
-    if (!before.length || !after.length) continue;      // полёт обрезан началом или концом видео
-    const gTo = before.length >= 3 ? median(before.slice(-8).map(p => p.y)) : a.g;
-    const gLd = after.length >= 3 ? median(after.slice(0, 8).map(p => p.y)) : b.g;
+    if (sg.s === 0) continue;
+    let nA = 0, apex = sg.s;
+    for (let k = sg.s; k <= sg.e; k++) { if (air[k] > thrA) nA++; if (air[k] > air[apex]) apex = k; }
+    if (nA < 2) continue;
 
-    // отрыв: последний кадр перед полётом, где стопа ещё у пола
-    let takeoff = before[before.length - 1].i;
-    for (const p of before) if (p.y >= gTo - lowThr) takeoff = p.i;
-    // приземление: первый кадр после полёта, где стопа снова у пола
-    let landing = after[0].i;
-    for (const p of after) if (p.y >= gLd - lowThr) { landing = p.i; break; }
+    // пол для отрыва: первые 0,5 с (стоящий человек) или кадры прямо перед отрывом (разбег)
+    const gTo = [0, 1].map(f => still ? g0[f] : (levelIn(ys[f], idx, idx[sg.s] - sec(0.4), idx[sg.s] - 1) ?? g0[f]));
+    // пол для приземления: кадры после полёта (если почти совпадает с полом отрыва — берём пол отрыва)
+    const gLd = [0, 1].map(f => {
+      const g = levelIn(ys[f], idx, idx[sg.e] + 1, idx[sg.e] + sec(0.4));
+      return g == null || Math.abs(g - gTo[f]) < thrC ? gTo[f] : g;
+    });
+    const hT = k => Math.min(gTo[0] - yL[k], gTo[1] - yR[k]);
+    const hL = k => Math.min(gLd[0] - yL[k], gLd[1] - yR[k]);
 
-    // уточнение: продолжаем линию подъёма/спуска стопы до уровня пола (порог всегда немного «опаздывает»)
-    const up = smp.filter(p => p.i > takeoff && p.i <= takeoff + 1 + lim * 3).map(p => [p.i, gTo - p.y]);
-    const r1 = fitRoot(up);
-    if (r1 != null && r1 < takeoff + 1 && r1 > takeoff - lim) takeoff = Math.ceil(r1) - 1;
-    const down = smp.filter(p => p.i < landing && p.i >= landing - lim * 3).map(p => [p.i, gLd - p.y]);
-    const r2 = fitRoot(down);
-    if (r2 != null && r2 > landing - lim - 1 && r2 < landing) landing = Math.ceil(r2);
+    // отрыв: от вершины назад до последнего кадра, где нижняя стопа ещё на полу
+    // (касание засчитываем, только если стопа у пола 2 проверенных кадра подряд — одиночное дрожание точки не считается)
+    let kc = apex;
+    while (kc >= 1 && idx[kc] >= idx[sg.s] - near && !(hT(kc) <= thrC && hT(kc - 1) <= thrC)) kc--;
+    if (kc < 1 || idx[kc] < idx[sg.s] - near) continue;
+    let takeoff = idx[kc + 1];
+    // порог всегда немного «опаздывает» — продолжаем линию подъёма стопы до уровня пола
+    const up = [];
+    for (let k = kc + 1; k < n && idx[k] <= idx[kc + 1] + 4 * lim; k++) { const h = hT(k); if (h > 5 * thrC) break; up.push([idx[k], h]); }
+    const r1 = fitRoot(up, 1);
+    if (r1 != null && r1 >= idx[kc] - 3 * lim && r1 < takeoff + lim) takeoff = Math.floor(r1) + 1;
+
+    // приземление: от вершины вперёд до первого кадра, где любая стопа снова на полу
+    let kl = apex;
+    while (kl < n - 1 && idx[kl] <= idx[sg.e] + near && !(hL(kl) <= thrC && hL(kl + 1) <= thrC)) kl++;
+    if (kl >= n - 1 || idx[kl] > idx[sg.e] + near) continue;
+    let landing = idx[kl];
+    const down = [];
+    for (let k = kl - 1; k > apex && idx[k] >= landing - 4 * lim; k--) { const h = hL(k); if (h > 5 * thrC) break; down.unshift([idx[k], h]); }
+    const r2 = fitRoot(down, -1);
+    if (r2 != null && r2 > landing - 3 * lim && r2 <= landing + lim) landing = Math.ceil(r2);
     if (landing - takeoff < 2) continue;
-    phases.push({ takeoff, landing, ground: (gTo + gLd) / 2, foot: takeoffFoot(takeoff, lowThr) });
+
+    // толчковая стопа: та, что ниже (ближе к полу) в последнем кадре касания
+    const dL = gTo[0] - yL[kc], dR = gTo[1] - yR[kc];
+    const foot = Math.abs(dL - dR) < thrC ? "обе" : dL < dR ? "левая" : "правая";
+    let nIn = 0, nFill = 0;
+    for (let k = 0; k < n; k++) if (idx[k] >= takeoff && idx[k] < landing) { nIn++; if (filled[k]) nFill++; }
+    phases.push({ takeoff, landing, gTo, gLd, ground: Math.max(...gTo), groundLd: Math.max(...gLd), foot, nIn, nFill, still });
   }
-  // склеиваем дубликаты (одна и та же фаза, найденная дважды из-за дрожания точек)
   return phases.filter((p, k) => !k || p.takeoff >= phases[k - 1].landing);
 }
-
-// Какая стопа последней касалась пола в кадре отрыва (у неё y больше — она ниже)
-function takeoffFoot(i, tol) {
-  let d = S.data[i];
-  for (let k = 1; !d && k < 10; k++) d = S.data[i - k] || S.data[i + k];
-  if (!d || d.yL == null) return "";
-  if (Math.abs(d.yL - d.yR) < tol) return "обе";
-  return d.yL > d.yR ? "левая" : "правая";
-}
-const flightFrames = p => p.landing - p.takeoff - 1;
+const flightFrames = p => p.landing - p.takeoff;
 
 /* ---------------- список фаз полёта ---------------- */
 function selectPhase(k) {
   const p = S.phases[k]; if (!p) return;
   S.phaseSel = k; S.ground = p.ground; S.takeoff = p.takeoff; S.landing = p.landing;
-  showResult(); renderPhases(); drawChart(); drawView();
+  showResult(); renderPhases(); drawChart(); drawView(); renderThumbs();
 }
+// уровень пола для кадра: до середины полёта — пол отрыва, после — пол приземления
+function groundAt(i) {
+  const p = S.phaseSel != null ? S.phases[S.phaseSel] : null;
+  if (!p) return S.ground;
+  return i < (p.takeoff + p.landing) / 2 ? p.ground : p.groundLd;
+}
+
+/* ---------------- картинки кадров отрыва и приземления ---------------- */
+let thumbTok = 0;
+function nearData(i) { for (let k = 0; k < 12; k++) { const d = S.data[i - k] || S.data[i + k]; if (d) return d; } return null; }
+function renderThumbs() {
+  const box = $("thumbs");
+  if (S.takeoff == null || S.landing == null || !S.nFrames) { box.hidden = true; return; }
+  if (S.busy) return;
+  box.hidden = false;
+  const tok = ++thumbTok;
+  const clamp = i => Math.max(0, Math.min(S.nFrames - 1, i));
+  const list = [[clamp(S.takeoff - 1), "на полу", ""], [clamp(S.takeoff), "ОТРЫВ", "to"],
+                [clamp(S.landing - 1), "в воздухе", ""], [clamp(S.landing), "ПРИЗЕМЛЕНИЕ", "ld"]];
+  // общая зона вокруг ступней для всех четырёх картинок
+  const W = video.videoWidth, H = video.videoHeight;
+  const xs = [], fy = [];
+  for (const [f] of list) { const d = nearData(f); if (d) for (const p of Object.values(d.pts)) { xs.push(p.x * W); fy.push(p.y * H); } }
+  const shin = (S.sig ? S.sig.scale : nearData(S.takeoff)?.scale || 0.1) * H;
+  const gy = (groundAt(S.takeoff) ?? (fy.length ? Math.max(...fy) / H : 0.9)) * H;
+  const cx = xs.length ? (Math.min(...xs) + Math.max(...xs)) / 2 : W / 2;
+  let bw = Math.max(4.5 * shin, xs.length ? Math.max(...xs) - Math.min(...xs) + 2 * shin : 0, 120);
+  bw = Math.min(bw, W); const bh = Math.min(H, bw * 0.75);
+  const bx = Math.max(0, Math.min(W - bw, cx - bw / 2)), by = Math.max(0, Math.min(H - bh, gy - bh * 0.68));
+  const figs = box.querySelectorAll("figure");
+  seekChain = seekChain.then(async () => {
+    for (let j = 0; j < 4; j++) {
+      if (tok !== thumbTok || S.busy) return;
+      const [f, label, cls] = list[j];
+      await seekTo(f);
+      const cv = figs[j].querySelector("canvas"), c = cv.getContext("2d");
+      cv.width = 360; cv.height = Math.round(360 * bh / bw);
+      const k = cv.width / bw;
+      c.drawImage(video, bx, by, bw, bh, 0, 0, cv.width, cv.height);
+      const g = groundAt(f);
+      if (g != null) {
+        c.strokeStyle = "rgba(255,210,0,.95)"; c.lineWidth = 2; c.setLineDash([8, 6]);
+        c.beginPath(); c.moveTo(0, (g * H - by) * k); c.lineTo(cv.width, (g * H - by) * k); c.stroke(); c.setLineDash([]);
+      }
+      const d = S.data[f];
+      if (d) for (const [id, p] of Object.entries(d.pts)) {
+        c.fillStyle = +id >= 31 ? "#00e5ff" : "#ff4fd8";
+        c.beginPath(); c.arc((p.x * W - bx) * k, (p.y * H - by) * k, 4, 0, 7); c.fill();
+      }
+      figs[j].dataset.f = f; figs[j].className = cls;
+      figs[j].querySelector("figcaption").textContent = `${label} · кадр ${f}`;
+    }
+  }).then(() => seekTo(S.frame)).then(() => drawView());
+}
+$("thumbs").addEventListener("click", e => { const f = e.target.closest("figure"); if (f && f.dataset.f) gotoFrame(+f.dataset.f); });
 function renderPhases() {
   const box = $("phases");
   if (!S.phases.length) { box.hidden = true; return; }
@@ -562,8 +775,8 @@ $("phbody").addEventListener("click", e => {
 /* ---------------- результат ---------------- */
 function calc() {
   const fps = +$("fps").value;
-  if (S.takeoff == null || S.landing == null || !fps || S.landing - S.takeoff < 2) return null;
-  const frames = S.landing - S.takeoff - 1;   // кадры, где обе стопы в воздухе
+  if (S.takeoff == null || S.landing == null || !fps || S.landing - S.takeoff < 1) return null;
+  const frames = S.landing - S.takeoff;   // кадры, где обе стопы в воздухе (от отрыва до кадра перед приземлением)
   const t = frames / fps;
   return { frames, fps, ms: t * 1000, cm: G * t * t / 8 * 100 };
 }
@@ -574,13 +787,13 @@ function showResult() {
   $("rf").innerHTML = (S.takeoff != null ? `<span class="tag to">отрыв ${S.takeoff}</span> ` : "") +
                       (S.landing != null ? `<span class="tag ld">приземл. ${S.landing}</span>` : "") || "—";
   $("save").disabled = !r;
-  if (S.takeoff != null && S.landing != null && S.landing - S.takeoff < 2)
+  if (S.takeoff != null && S.landing != null && S.landing - S.takeoff < 1)
     $("rt").textContent = "приземление должно быть позже отрыва";
 }
 
 function resetAnalysis() {
   S.data = []; S.ground = null; S.takeoff = null; S.landing = null; S.frame = 0;
-  S.phases = []; S.phaseSel = null; S.autoPhase = null;
+  S.phases = []; S.phaseSel = null; S.autoPhase = null; S.sig = null; thumbTok++; $("thumbs").hidden = true;
   $("astatus").textContent = ""; showResult(); renderPhases();
 }
 
@@ -629,6 +842,7 @@ $("copycsv").onclick = async () => {
   setTimeout(() => $("copycsv").textContent = "Копировать таблицу", 1500);
 };
 
-renderTable(); showResult(); drawChart();</script>
+renderTable(); showResult(); drawChart();
+window.__jm = { S, detectPhases, calc, detectRepeat };   // для отладки из консоли</script>
 </body>
 </html>
