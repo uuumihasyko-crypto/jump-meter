@@ -3,57 +3,93 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1014">
 <title>Замер прыжка</title>
 <style>
-  :root{--bg:#f4f5f7;--card:#fff;--ink:#1a1d21;--muted:#646b75;--line:#d9dde3;--acc:#1f6feb;--to:#d9480f;--ld:#2b8a3e;--warn:#9a6700}
-  *{box-sizing:border-box}
+  :root{color-scheme:dark;
+    --bg:#0d1014;--card:#161a20;--card2:#1d222a;--ink:#e8ecf1;--muted:#8d96a3;--line:#2a303a;
+    --acc:#c6f135;--acc-ink:#0d1014;--acc-soft:rgba(198,241,53,.12);
+    --to:#ff8a4c;--ld:#4cc4ff;--warn:#ffc65c;--r:14px}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   [hidden]{display:none!important}
-  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
-    padding:12px max(12px,env(safe-area-inset-right)) 40px max(12px,env(safe-area-inset-left))}
-  .wrap{max-width:980px;margin:0 auto;display:grid;gap:12px}
-  h1{font-size:22px;margin:4px 0}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;gap:10px}
+  html{background:var(--bg);-webkit-text-size-adjust:100%}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;
+    padding:max(14px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) 48px max(14px,env(safe-area-inset-left))}
+  .wrap{max-width:980px;margin:0 auto;display:grid;gap:14px}
+  h1{font-size:24px;font-weight:750;letter-spacing:-.02em;margin:6px 2px}
+  h1::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--acc);margin-right:10px;vertical-align:middle;box-shadow:0 0 12px var(--acc)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;display:grid;gap:12px}
   .card>*{min-width:0}
-  #phases{display:grid;gap:6px}
+  #phases{display:grid;gap:8px}
   .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
   label{font-size:14px;color:var(--muted)}
-  input[type=number],input[type=text],select{font:inherit;padding:7px 8px;border:1px solid var(--line);border-radius:7px;background:#fff;color:var(--ink)}
-  input[type=number]{width:90px}
-  button{font:inherit;padding:8px 12px;border-radius:7px;border:1px solid var(--line);background:#eef1f5;color:var(--ink);cursor:pointer;touch-action:manipulation}
-  button:hover{background:#e3e7ed}
-  button:disabled{opacity:.45;cursor:default}
-  button.main{background:var(--acc);border-color:var(--acc);color:#fff}
-  button.to{border-color:var(--to);color:var(--to);background:#fff}
-  button.ld{border-color:var(--ld);color:var(--ld);background:#fff}
+  input,select,button{font:inherit;font-size:16px}
+  input[type=number],input[type=text],select{min-height:46px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card2);color:var(--ink);outline:none}
+  input[type=number]:focus,input[type=text]:focus,select:focus{border-color:var(--acc)}
+  input[type=number]{width:96px}
+  input[type=file]{width:100%;color:var(--muted);font-size:15px}
+  input[type=file]::file-selector-button{font:inherit;font-weight:650;min-height:46px;padding:10px 18px;margin-right:12px;border:0;border-radius:10px;background:var(--acc);color:var(--acc-ink);cursor:pointer}
+  button{min-height:46px;padding:10px 16px;border-radius:10px;border:1px solid var(--line);background:var(--card2);color:var(--ink);font-weight:600;cursor:pointer;touch-action:manipulation;transition:background .15s,border-color .15s}
+  button:hover{border-color:#3b4350}
+  button:active{transform:translateY(1px)}
+  button:disabled{opacity:.4;cursor:default}
+  button.main{background:var(--acc);border-color:var(--acc);color:var(--acc-ink);font-weight:700}
+  button.main:hover{filter:brightness(1.06)}
+  button.to{border-color:rgba(255,138,76,.55);color:var(--to);background:rgba(255,138,76,.08)}
+  button.ld{border-color:rgba(76,196,255,.55);color:var(--ld);background:rgba(76,196,255,.08)}
   .info{font-size:14px;color:var(--muted)}
-  .info b{color:var(--ink)}
-  .warn{color:var(--warn);font-size:14px}
-  #stage{position:relative;background:#000;border-radius:8px;overflow:hidden;display:flex;justify-content:center}
+  .info b{color:var(--ink);font-weight:600}
+  .warn{color:var(--warn);font-size:14px;background:rgba(255,198,92,.08);border:1px solid rgba(255,198,92,.25);border-radius:10px;padding:10px 12px}
+  #stage{position:relative;background:#000;border-radius:12px;overflow:hidden;display:flex;justify-content:center}
   #view{max-width:100%;max-height:70vh;display:block}
   video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
-  #chart{width:100%;height:120px;display:block;border:1px solid var(--line);border-radius:7px;background:#fff;cursor:pointer}
-  input[type=range]{width:100%}
-  .big{display:flex;flex-wrap:wrap;gap:20px}
-  .big div{min-width:140px}
-  .big .n{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}
-  .big .u{font-size:14px;color:var(--muted)}
-  progress{width:100%;height:14px}
+  #chart{width:100%;height:120px;display:block;border:1px solid var(--line);border-radius:10px;background:var(--card2);cursor:pointer}
+  input[type=range]{width:100%;height:32px;accent-color:var(--acc)}
+  progress{width:100%;height:10px;accent-color:var(--acc);border-radius:6px;overflow:hidden}
+  .big{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+  .big>div{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-width:0}
+  .big .n{font-size:40px;line-height:1.1;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--acc)}
+  .big .u{font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px}
+  .big #rf{font-size:16px!important;color:var(--ink);display:flex;flex-wrap:wrap;gap:6px;padding-top:6px}
   table{width:100%;border-collapse:collapse;font-size:14px}
-  th,td{padding:6px 5px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+  th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+  th,td{padding:9px 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
   td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
-  tr.best td{background:#e9f6ec;font-weight:600}
-  .tbl{overflow-x:auto}
-  .tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:12px;font-weight:600}
-  .tag.to{background:#fde8dd;color:var(--to)} .tag.ld{background:#e3f4e6;color:var(--ld)}
-  .frameinfo{font-variant-numeric:tabular-nums;font-weight:600}
-  #thumbs{display:grid;gap:6px}
-  .thumbs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-  @media (max-width:640px){.thumbs{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  td button{min-height:36px;padding:6px 12px;font-size:14px}
+  tr.best td{background:var(--acc-soft);font-weight:650}
+  tr.best td:first-child{box-shadow:inset 3px 0 0 var(--acc)}
+  .tbl{overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line);border-radius:10px}
+  .tbl tr:last-child td{border-bottom:0}
+  .tag{display:inline-block;padding:2px 9px;border-radius:999px;font-size:13px;font-weight:650}
+  .tag.to{background:rgba(255,138,76,.14);color:var(--to)} .tag.ld{background:rgba(76,196,255,.14);color:var(--ld)}
+  .frameinfo{font-variant-numeric:tabular-nums;font-weight:600;color:var(--muted)}
+  #thumbs{display:grid;gap:8px}
+  .thumbs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
   .thumbs figure{margin:0;cursor:pointer}
-  .thumbs canvas{width:100%;display:block;border-radius:6px;border:3px solid var(--line);background:#000}
+  .thumbs canvas{width:100%;display:block;border-radius:10px;border:2px solid var(--line);background:#000}
   .thumbs figure.to canvas{border-color:var(--to)} .thumbs figure.ld canvas{border-color:var(--ld)}
-  .thumbs figcaption{font-size:12px;color:var(--muted);text-align:center;margin-top:2px}
+  .thumbs figcaption{font-size:12px;color:var(--muted);text-align:center;margin-top:4px}
   .thumbs figure.to figcaption{color:var(--to);font-weight:700} .thumbs figure.ld figcaption{color:var(--ld);font-weight:700}
+  /* телефон */
+  @media (max-width:640px){
+    body{padding-left:max(10px,env(safe-area-inset-left));padding-right:max(10px,env(safe-area-inset-right))}
+    h1{font-size:21px}
+    .card{padding:14px;border-radius:12px}
+    .thumbs{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .row>label{flex:0 0 100%;margin-bottom:-4px}
+    .row>select,.row>input[type=number]{flex:1 1 100%;width:100%}
+    #stepRow{display:grid;grid-template-columns:repeat(4,1fr)}
+    #stepRow button{padding:10px 4px;white-space:nowrap}
+    #stepRow .frameinfo{grid-column:1/-1;text-align:center}
+    #markRow{display:grid;grid-template-columns:1fr 1fr}
+    #anRow{display:grid;grid-template-columns:1fr}
+    #saveRow{display:grid;grid-template-columns:1fr}
+    #saveRow input{width:100%}
+    .big{grid-template-columns:1fr 1fr;gap:10px}
+    .big>div{padding:12px}
+    .big .n{font-size:clamp(26px,8.5vw,36px);white-space:nowrap}
+    .big>div:last-child{grid-column:1/-1}
+  }
 </style>
 </head>
 <body>
@@ -86,21 +122,21 @@
     <div id="stage"><canvas id="view"></canvas></div>
     <video id="video" playsinline muted preload="auto"></video>
     <input type="range" id="seek" min="0" max="0" value="0" aria-label="Кадр">
-    <div class="row">
+    <div class="row" id="stepRow">
       <button id="b10">◀◀ 10</button>
       <button id="b1">◀ 1</button>
       <button id="f1">1 ▶</button>
       <button id="f10">10 ▶▶</button>
       <span class="frameinfo" id="finfo">Кадр 0</span>
     </div>
-    <div class="row">
+    <div class="row" id="markRow">
       <button class="to" id="setTo">Это кадр отрыва</button>
       <button class="ld" id="setLd">Это кадр приземления</button>
       <button id="goTo">Перейти к отрыву</button>
       <button id="goLd">Перейти к приземлению</button>
     </div>
     <div class="info">Кадр отрыва — первый кадр, где обе стопы уже оторвались от пола. Кадр приземления — первый кадр, где любая стопа снова коснулась пола. На ПК работают стрелки ← → (с Shift — по 10 кадров).</div>
-    <div class="row">
+    <div class="row" id="anRow">
       <button class="main" id="analyze">Найти отрыв и приземление автоматически</button>
       <button id="cancel" hidden>Остановить</button>
     </div>
@@ -134,7 +170,7 @@
       </div>
     </div>
     <div class="info">h = g·t²/8, g = 9,81 м/с². Время t = (кадр приземления − кадр отрыва) ÷ частота съёмки — то есть число кадров, где обе стопы в воздухе.</div>
-    <div class="row">
+    <div class="row" id="saveRow">
       <input type="text" id="aname" placeholder="Имя или заметка" style="flex:1;min-width:160px">
       <button class="main" id="save">Добавить в таблицу попыток</button>
     </div>
@@ -367,13 +403,13 @@ function drawView() {
       vctx.beginPath(); vctx.arc(p.x * W, p.y * H, lw * 2.5, 0, 7); vctx.fill();
     }
   }
-  const tag = S.frame === S.takeoff ? ["ОТРЫВ", "#d9480f"] : S.frame === S.landing ? ["ПРИЗЕМЛЕНИЕ", "#2b8a3e"] : null;
+  const tag = S.frame === S.takeoff ? ["ОТРЫВ", "#ff8a4c"] : S.frame === S.landing ? ["ПРИЗЕМЛЕНИЕ", "#4cc4ff"] : null;
   if (tag) {
     const fs = Math.max(16, W / 22);
     vctx.font = `700 ${fs}px system-ui,sans-serif`;
     const tw = vctx.measureText(tag[0]).width;
     vctx.fillStyle = tag[1]; vctx.fillRect(10, 10, tw + fs, fs * 1.6);
-    vctx.fillStyle = "#fff"; vctx.fillText(tag[0], 10 + fs / 2, 10 + fs * 1.15);
+    vctx.fillStyle = "#0d1014"; vctx.fillText(tag[0], 10 + fs / 2, 10 + fs * 1.15);
   }
 }
 
@@ -387,10 +423,10 @@ function drawChart() {
   const x = i => (i / Math.max(1, S.nFrames - 1)) * (W - 10) + 5;
   const pts = [];
   for (let i = 0; i < S.nFrames; i++) if (S.data[i]) pts.push([i, S.data[i].y]);
-  cctx.fillStyle = "rgba(100,107,117,.10)";
+  cctx.fillStyle = "rgba(255,255,255,.05)";
   for (const p of S.phases) cctx.fillRect(x(p.takeoff), 0, x(p.landing) - x(p.takeoff), H);
   if (S.takeoff != null && S.landing != null) {
-    cctx.fillStyle = "rgba(31,111,235,.16)";
+    cctx.fillStyle = "rgba(198,241,53,.12)";
     cctx.fillRect(x(S.takeoff), 0, x(S.landing) - x(S.takeoff), H);
   }
   if (S.sig) {
@@ -398,31 +434,31 @@ function drawChart() {
     const { idx, h, filled, thrA } = S.sig;
     const mx = Math.max(thrA * 3, ...h);
     const y = v => H - 14 - (Math.max(v, -thrA) / mx) * (H - 28);
-    cctx.strokeStyle = "#c3c9d1"; cctx.lineWidth = 1; cctx.beginPath(); cctx.moveTo(0, y(0)); cctx.lineTo(W, y(0)); cctx.stroke();
+    cctx.strokeStyle = "#3a414c"; cctx.lineWidth = 1; cctx.beginPath(); cctx.moveTo(0, y(0)); cctx.lineTo(W, y(0)); cctx.stroke();
     cctx.setLineDash([2, 3]); cctx.beginPath(); cctx.moveTo(0, y(thrA)); cctx.lineTo(W, y(thrA)); cctx.stroke(); cctx.setLineDash([]);
-    cctx.strokeStyle = "#1f6feb"; cctx.lineWidth = 1.5; cctx.beginPath();
+    cctx.strokeStyle = "#c6f135"; cctx.lineWidth = 1.5; cctx.beginPath();
     idx.forEach((i, k) => { k ? cctx.lineTo(x(i), y(h[k])) : cctx.moveTo(x(i), y(h[k])); });
     cctx.stroke();
-    cctx.fillStyle = "#9aa1ab";
+    cctx.fillStyle = "#6b7380";
     idx.forEach((i, k) => { if (filled[k]) cctx.fillRect(x(i) - 1.5, y(h[k]) - 1.5, 3, 3); });
-    cctx.fillStyle = "#646b75"; cctx.font = "11px system-ui"; cctx.fillText("обе стопы над полом (серое — кадры, где стопы потеряны и заполнены)", 6, 12);
+    cctx.fillStyle = "#8d96a3"; cctx.font = "11px system-ui"; cctx.fillText("обе стопы над полом · серое — заполнено", 6, 12);
   } else if (pts.length > 1) {
     const g = S.ground ?? Math.max(...pts.map(p => p[1]));
     const hs = pts.map(p => g - p[1]);
     const mx = Math.max(0.02, ...hs);
     const y = h => H - 14 - (h / mx) * (H - 28);
-    cctx.strokeStyle = "#c3c9d1"; cctx.beginPath(); cctx.moveTo(0, y(0)); cctx.lineTo(W, y(0)); cctx.stroke();
-    cctx.strokeStyle = "#1f6feb"; cctx.lineWidth = 1.5; cctx.beginPath();
+    cctx.strokeStyle = "#3a414c"; cctx.beginPath(); cctx.moveTo(0, y(0)); cctx.lineTo(W, y(0)); cctx.stroke();
+    cctx.strokeStyle = "#c6f135"; cctx.lineWidth = 1.5; cctx.beginPath();
     pts.forEach((p, k) => { const yy = y(hs[k]); k ? cctx.lineTo(x(p[0]), yy) : cctx.moveTo(x(p[0]), yy); });
     cctx.stroke();
-    cctx.fillStyle = "#646b75"; cctx.font = "11px system-ui"; cctx.fillText("высота ступней над полом", 6, 12);
+    cctx.fillStyle = "#8d96a3"; cctx.font = "11px system-ui"; cctx.fillText("высота ступней над полом", 6, 12);
   } else {
-    cctx.fillStyle = "#646b75"; cctx.font = "12px system-ui";
+    cctx.fillStyle = "#8d96a3"; cctx.font = "12px system-ui";
     cctx.fillText("Здесь появится график после автоматического поиска", 8, 64);
   }
   const mark = (i, c) => { if (i == null) return; cctx.strokeStyle = c; cctx.lineWidth = 2; cctx.beginPath(); cctx.moveTo(x(i), 0); cctx.lineTo(x(i), H); cctx.stroke(); };
-  mark(S.takeoff, "#d9480f"); mark(S.landing, "#2b8a3e");
-  cctx.strokeStyle = "#1a1d21"; cctx.lineWidth = 1; cctx.setLineDash([3, 3]);
+  mark(S.takeoff, "#ff8a4c"); mark(S.landing, "#4cc4ff");
+  cctx.strokeStyle = "#e8ecf1"; cctx.lineWidth = 1; cctx.setLineDash([3, 3]);
   cctx.beginPath(); cctx.moveTo(x(S.frame), 0); cctx.lineTo(x(S.frame), H); cctx.stroke(); cctx.setLineDash([]);
 }
 chart.addEventListener("click", e => {
