@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d1014">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
 <title>Замер прыжка</title>
 <style>
   :root{color-scheme:dark;
@@ -27,8 +30,14 @@
   input[type=number],input[type=text],select{min-height:46px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card2);color:var(--ink);outline:none}
   input[type=number]:focus,input[type=text]:focus,select:focus{border-color:var(--acc)}
   input[type=number]{width:96px}
-  input[type=file]{width:100%;color:var(--muted);font-size:15px}
-  input[type=file]::file-selector-button{font:inherit;font-weight:650;min-height:46px;padding:10px 18px;margin-right:12px;border:0;border-radius:10px;background:var(--acc);color:var(--acc-ink);cursor:pointer}
+  .vh{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}
+  label.btn{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:10px 18px;border-radius:10px;border:1px solid var(--line);
+    background:var(--card2);color:var(--ink);font-size:16px;font-weight:650;cursor:pointer;user-select:none;-webkit-user-select:none}
+  label.btn.main{background:var(--acc);border-color:var(--acc);color:var(--acc-ink);font-weight:700}
+  label.btn:active{transform:translateY(1px)}
+  @media (hover:hover) and (pointer:fine){#camLbl{display:none}}
+  .err{color:#ff6b6b;background:rgba(255,107,107,.08);border:1px solid rgba(255,107,107,.3);border-radius:10px;padding:10px 12px;font-size:14px}
+  .warn button{margin-top:8px;min-height:40px;font-size:14px}
   button{min-height:46px;padding:10px 16px;border-radius:10px;border:1px solid var(--line);background:var(--card2);color:var(--ink);font-weight:600;cursor:pointer;touch-action:manipulation;transition:background .15s,border-color .15s}
   button:hover{border-color:#3b4350}
   button:active{transform:translateY(1px)}
@@ -76,7 +85,9 @@
     h1{font-size:21px}
     .card{padding:14px;border-radius:12px}
     .thumbs{grid-template-columns:repeat(2,minmax(0,1fr))}
-    .row>label{flex:0 0 100%;margin-bottom:-4px}
+    .row>label:not(.btn){flex:0 0 100%;margin-bottom:-4px}
+    #pickRow{display:grid;grid-template-columns:1fr 1fr}
+    #pickRow label.btn{padding:12px 8px;text-align:center}
     .row>select,.row>input[type=number]{flex:1 1 100%;width:100%}
     #stepRow{display:grid;grid-template-columns:repeat(4,1fr)}
     #stepRow button{padding:10px 4px;white-space:nowrap}
@@ -98,8 +109,12 @@
 
   <!-- 1. Загрузка -->
   <section class="card">
-    <div class="row">
-      <input type="file" id="file" accept="video/*,.mov,.mp4,.m4v">
+    <div class="row" id="pickRow">
+      <!-- label + скрытый input: самый надёжный способ открыть выбор файла на iPhone -->
+      <label class="btn main" for="file">Выбрать видео</label>
+      <label class="btn" for="cam" id="camLbl">Снять на камеру</label>
+      <input type="file" id="file" class="vh" accept="video/*,.mov,.mp4,.m4v,.MOV">
+      <input type="file" id="cam" class="vh" accept="video/*" capture="environment">
     </div>
     <div class="row">
       <label for="fps">Частота съёмки, кадров/с</label>
@@ -188,6 +203,7 @@
     </table></div>
     <div class="info" id="tinfo"></div>
   </section>
+  <div class="info" style="text-align:center;font-size:12px">версия 2026-11-28 · 3</div>
 </div>
 
 <script type="module">
@@ -216,39 +232,104 @@ const S = {
 };
 
 /* ---------------- загрузка видео ---------------- */
-$("file").addEventListener("change", async e => {
-  const f = e.target.files[0]; if (!f) return;
+// Все способы (Файлы, Медиатека, камера, ПК) идут в одну функцию loadVideo.
+for (const [id, source] of [["file", "file"], ["cam", "camera"]]) {
+  $(id).addEventListener("change", e => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = "";            // чтобы повторный выбор того же видео тоже срабатывал
+    if (f) loadVideo(f, source);
+  });
+}
+
+let loadTok = 0;
+function showLoadError(msg) {
+  $("vinfo").innerHTML = `<div class="err">${msg}</div>`;
+  $("player").hidden = true; $("result").hidden = true; $("vwarn").hidden = true;
+}
+
+// Открыть видео в <video>. iPhone часто не начинает грузить кадры сам (особенно видео из Медиатеки и с камеры),
+// поэтому явно вызываем load() и на мгновение play(). Без ответа за 25 с — понятная ошибка вместо вечного ожидания.
+function openVideo(url) {
+  return new Promise((res, rej) => {
+    let done = false, t;
+    const evs = {};
+    const fin = (fn, v) => {
+      if (done) return; done = true; clearTimeout(t);
+      for (const [ev, h] of Object.entries(evs)) video.removeEventListener(ev, h);
+      fn(v);
+    };
+    evs.loadeddata = () => fin(res);
+    evs.canplay = () => fin(res);
+    evs.error = () => fin(rej, new Error("media:" + (video.error ? video.error.code : 0)));
+    evs.loadedmetadata = () => {
+      if (video.readyState < 2) { const p = video.play(); if (p && p.then) p.then(() => video.pause()).catch(() => {}); }
+    };
+    for (const [ev, h] of Object.entries(evs)) video.addEventListener(ev, h);
+    t = setTimeout(() => fin(rej, new Error("timeout")), 25000);
+    video.muted = true; video.playsInline = true;
+    video.src = url; video.load();
+  });
+}
+
+async function loadVideo(f, source) {
+  const tok = ++loadTok;
+  if (S.busy) { S.cancel = true; for (let k = 0; k < 100 && S.busy; k++) await sleep(50); }
+  if (tok !== loadTok) return;
   resetAnalysis();
-  S.fileName = f.name;
-  if (video.src) URL.revokeObjectURL(video.src);
-  video.src = URL.createObjectURL(f);
-  $("vinfo").textContent = "Загружаю видео…";
-  $("vwarn").hidden = true;
+  S.source = source;
+  S.fileName = f.name || (source === "camera" ? "Видео с камеры" : "видео");
+  $("player").hidden = true; $("result").hidden = true; $("vwarn").hidden = true;
+  // iPhone может отдать пустой тип или video/quicktime (.MOV, HEVC) — это нормально; отсекаем только явно не видео
+  if (f.type && !/^video\//i.test(f.type) && !/\.(mov|mp4|m4v|3gp|webm|hevc|avi|mkv)$/i.test(S.fileName)) {
+    showLoadError(`Файл «${esc(S.fileName)}» не похож на видео (тип ${esc(f.type)}). Выберите видео прыжка.`); return;
+  }
+  if (!f.size) { showLoadError("Видео пустое (0 байт). Если оно в iCloud, подождите, пока iPhone его скачает, и выберите снова."); return; }
+  $("vinfo").textContent = `Открываю видео «${S.fileName}» (${(f.size / 1048576).toFixed(1)} МБ)…`;
+  if (video.src && video.src.startsWith("blob:")) URL.revokeObjectURL(video.src);
   try {
-    await new Promise((res, rej) => {
-      video.onloadeddata = res;
-      video.onerror = () => rej(new Error("Браузер не смог открыть это видео."));
-    });
+    await openVideo(URL.createObjectURL(f));
+    if (!video.videoWidth || !isFinite(video.duration) || !video.duration) throw new Error("media:4");
   } catch (err) {
-    $("vinfo").textContent = err.message + " На ПК Chrome может не читать HEVC (.MOV с iPhone). В iPhone: Настройки → Камера → Форматы → «Наиболее совместимый», или откройте программу на самом iPhone.";
+    if (tok !== loadTok) return;
+    const m = String(err.message);
+    showLoadError(
+      m === "timeout"
+        ? "Видео не открылось за 25 секунд. Попробуйте выбрать его ещё раз. Если видео в iCloud — дождитесь, пока оно скачается в «Фото»."
+        : m === "media:4" || m === "media:3"
+        ? "Браузер не умеет показывать это видео. На ПК так бывает с .MOV (HEVC) с iPhone — откройте сайт прямо на iPhone, " +
+          "или на iPhone включите Настройки → Камера → Форматы → «Наиболее совместимый» и снимите заново."
+        : "Не удалось открыть видео (" + esc(m) + "). Попробуйте выбрать его ещё раз или другое видео.");
+    console.error(err);
     return;
   }
+  if (tok !== loadTok) return;
   view.width = video.videoWidth; view.height = video.videoHeight;
   $("player").hidden = false; $("result").hidden = false;
   $("vinfo").textContent = "Определяю частоту кадров в файле…";
-  S.fileFps = await measureFps();
+  const measured = await measureFps();
+  if (tok !== loadTok) return;
+  S.fileFps = measured || (source === "camera" ? 30 : +$("fps").value || 30);
   // некоторые программы (Telegram, экспорт «замедленного» видео) повторяют каждый кадр несколько раз —
   // считаем только настоящие (неповторяющиеся) кадры
   $("vinfo").textContent = "Проверяю, нет ли в файле повторяющихся кадров…";
   S.dup = await detectRepeat(S.fileFps);
+  if (tok !== loadTok) return;
   S.containerFps = S.fileFps / S.dup;
   S.nFrames = Math.max(1, Math.round(video.duration * S.containerFps));
   $("seek").max = S.nFrames - 1;
   S.data = new Array(S.nFrames).fill(undefined);
+  // видео с кнопки камеры — обычное, не slo-mo: время кадра = 1 / частота файла
+  if (source === "camera") $("fps").value = Math.round(S.containerFps);
   updateInfo();
   await gotoFrame(0);
-});
+  // снятое камерой видео сразу обрабатываем, без лишних нажатий
+  if (source === "camera" && tok === loadTok) $("analyze").click();
+}
 $("fps").addEventListener("input", () => { updateInfo(); showResult(); renderPhases(); });
+$("vwarn").addEventListener("click", e => {
+  const b = e.target.closest("[data-setfps]"); if (!b) return;
+  $("fps").value = b.dataset.setfps; updateInfo(); showResult(); renderPhases();
+});
 
 function updateInfo() {
   if (!S.nFrames) return;
@@ -261,7 +342,18 @@ function updateInfo() {
     `Для расчёта времени используется частота съёмки <b>${userFps} кадр/с</b>` +
     (userFps ? ` → реальная длительность записи ≈ <b>${(S.nFrames / userFps).toFixed(2)} с</b>.` : ".");
   const w = $("vwarn");
-  if (userFps && Math.abs(S.containerFps - userFps) / userFps > 0.05) {
+  const N = Math.round(S.containerFps);
+  const lowFps = S.dup === 1 && N <= 65;
+  const precision = `1 кадр = ${(1000 / N).toFixed(0)} мс, ошибка в 1 кадр меняет высоту примерно на ${Math.max(1, Math.round(122.6 / N))} см. Для точного замера снимайте slo-mo 240 кадр/с (Камера → «Замедл.»).`;
+  if (lowFps && userFps && Math.abs(userFps - S.containerFps) / userFps <= 0.05) {
+    w.hidden = false;
+    w.innerHTML = `<b>Это обычное видео (${N} кадр/с), не slo-mo — точность ниже.</b> ${precision}`;
+  } else if (lowFps && userFps > S.containerFps) {
+    w.hidden = false;
+    w.innerHTML = `В файле <b>${N} кадр/с</b>. Если это slo-mo, сохранённое как замедленное видео, оставьте ${userFps}. ` +
+      `Если это обычное видео (например, снятое кнопкой камеры), нажмите кнопку ниже — иначе высота будет сильно занижена.<br>` +
+      `<button type="button" data-setfps="${N}">Это обычное видео: ${N} кадр/с</button>`;
+  } else if (userFps && Math.abs(S.containerFps - userFps) / userFps > 0.05) {
     w.hidden = false;
     w.textContent = S.containerFps < userFps
       ? `Частота в файле (${S.containerFps}) меньше частоты съёмки (${userFps}). Так бывает, когда iPhone сохраняет slo-mo как замедленное видео: каждый кадр всё равно равен 1/${userFps} с, если прыжок попал в замедленную часть. Если снимали обычное видео — укажите ${S.containerFps}.`
@@ -271,7 +363,7 @@ function updateInfo() {
 
 // Частота кадров в файле: проигрываем кусок замедленно и смотрим шаг между метками времени кадров
 async function measureFps() {
-  const fallback = +$("fps").value || 30;
+  const fallback = null;   // не удалось измерить — решает вызывающий код
   if (!("requestVideoFrameCallback" in HTMLVideoElement.prototype)) return fallback;
   const times = [];
   const rate = 0.0625;
