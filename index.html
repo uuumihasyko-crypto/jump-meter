@@ -38,6 +38,8 @@
   @media (hover:hover) and (pointer:fine){#camLbl{display:none}}
   .err{color:#ff6b6b;background:rgba(255,107,107,.08);border:1px solid rgba(255,107,107,.3);border-radius:10px;padding:10px 12px;font-size:14px}
   .warn button{margin-top:8px;min-height:40px;font-size:14px}
+  .diagline{font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--muted);word-break:break-word;opacity:.85}
+  .err .diagline{margin-top:8px;color:#ffb3b3}
   button{min-height:46px;padding:10px 16px;border-radius:10px;border:1px solid var(--line);background:var(--card2);color:var(--ink);font-weight:600;cursor:pointer;touch-action:manipulation;transition:background .15s,border-color .15s}
   button:hover{border-color:#3b4350}
   button:active{transform:translateY(1px)}
@@ -136,6 +138,7 @@
   <section class="card" id="player" hidden>
     <div id="stage"><canvas id="view"></canvas></div>
     <video id="video" playsinline muted preload="auto"></video>
+    <div class="diagline" id="diag" hidden></div>
     <input type="range" id="seek" min="0" max="0" value="0" aria-label="Кадр">
     <div class="row" id="stepRow">
       <button id="b10">◀◀ 10</button>
@@ -203,10 +206,11 @@
     </table></div>
     <div class="info" id="tinfo"></div>
   </section>
-  <div class="info" style="text-align:center;font-size:12px">версия 2026-11-28 · 3</div>
+  <div class="info" style="text-align:center;font-size:12px">версия 2026-11-28 · 4</div>
 </div>
 
 <script type="module">
+const APP_VER = "2026-11-28 · 4";
 const MP_VER = "0.10.14";
 const MODELS = {
   lite:  "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
@@ -233,23 +237,50 @@ const S = {
 
 /* ---------------- загрузка видео ---------------- */
 // Все способы (Файлы, Медиатека, камера, ПК) идут в одну функцию loadVideo.
+// Имя, расширение и тип файла НЕ проверяются: принимаем всё, что браузер сумел открыть в <video>.
 for (const [id, source] of [["file", "file"], ["cam", "camera"]]) {
-  $(id).addEventListener("change", e => {
-    const f = e.target.files && e.target.files[0];
-    e.target.value = "";            // чтобы повторный выбор того же видео тоже срабатывал
+  const inp = $(id);
+  // Сбрасываем value перед каждым новым выбором (клик по кнопке), а не сразу после выбора:
+  // на iPhone сброс сразу после выбора может «отпустить» временный файл из Медиатеки/камеры,
+  // и браузер потом не может его прочитать. Так повторный выбор того же файла всё равно срабатывает.
+  inp.addEventListener("click", () => { inp.value = ""; });
+  inp.addEventListener("change", () => {
+    const f = inp.files && inp.files[0];
     if (f) loadVideo(f, source);
   });
 }
 
 let loadTok = 0;
+const newLoadId = () => Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+const SRC_NAME = { file: "выбор файла / Медиатека", camera: "камера" };
+
+// строка диагностики: имя, тип, размер, длительность, частота — для скриншота при проблемах
+function diagText() {
+  const D = S.diag || {};
+  const parts = [
+    `файл: ${D.name || "—"}`,
+    `тип: ${D.type || "(пусто)"}`,
+    `размер: ${D.size != null ? (D.size / 1048576).toFixed(1) + " МБ" : "—"}`,
+    `способ: ${SRC_NAME[D.source] || D.source || "—"}`,
+  ];
+  if (D.how) parts.push(`открыто: ${D.how}`);
+  if (video.duration && isFinite(video.duration)) parts.push(`длительность: ${video.duration.toFixed(2)} с`);
+  if (video.videoWidth) parts.push(`${video.videoWidth}×${video.videoHeight}`);
+  if (S.fileFps) parts.push(`частота файла: ${+S.fileFps.toFixed(2)} кадр/с` + (S.dup > 1 ? ` (каждый кадр ×${S.dup})` : ""));
+  if (D.err) parts.push(`ошибка: ${D.err}`);
+  parts.push(`id: ${D.id}`, `версия: ${APP_VER}`);
+  return parts.join(" · ");
+}
+function showDiag() { $("diag").textContent = diagText(); $("diag").hidden = false; }
+
 function showLoadError(msg) {
-  $("vinfo").innerHTML = `<div class="err">${msg}</div>`;
+  $("vinfo").innerHTML = `<div class="err">${msg}<div class="diagline">${esc(diagText())}</div></div>`;
   $("player").hidden = true; $("result").hidden = true; $("vwarn").hidden = true;
 }
 
-// Открыть видео в <video>. iPhone часто не начинает грузить кадры сам (особенно видео из Медиатеки и с камеры),
-// поэтому явно вызываем load() и на мгновение play(). Без ответа за 25 с — понятная ошибка вместо вечного ожидания.
-function openVideo(url) {
+// Открыть адрес в <video>. iPhone часто не начинает грузить кадры сам (особенно видео из Медиатеки и с камеры),
+// поэтому явно вызываем load() и на мгновение play(). Без ответа за timeout мс — ошибка (а не вечное ожидание).
+function openVideo(url, timeout) {
   return new Promise((res, rej) => {
     let done = false, t;
     const evs = {};
@@ -265,46 +296,67 @@ function openVideo(url) {
       if (video.readyState < 2) { const p = video.play(); if (p && p.then) p.then(() => video.pause()).catch(() => {}); }
     };
     for (const [ev, h] of Object.entries(evs)) video.addEventListener(ev, h);
-    t = setTimeout(() => fin(rej, new Error("timeout")), 25000);
+    t = setTimeout(() => fin(rej, new Error("timeout")), timeout);
     video.muted = true; video.playsInline = true;
     video.src = url; video.load();
   });
 }
+const videoOk = () => video.videoWidth > 0 && isFinite(video.duration) && video.duration > 0;
 
 async function loadVideo(f, source) {
   const tok = ++loadTok;
   if (S.busy) { S.cancel = true; for (let k = 0; k < 100 && S.busy; k++) await sleep(50); }
   if (tok !== loadTok) return;
   resetAnalysis();
+  S.loadId = newLoadId();                      // у каждой загрузки свой id, имя файла ключом не служит
   S.source = source;
   S.fileName = f.name || (source === "camera" ? "Видео с камеры" : "видео");
-  $("player").hidden = true; $("result").hidden = true; $("vwarn").hidden = true;
-  // iPhone может отдать пустой тип или video/quicktime (.MOV, HEVC) — это нормально; отсекаем только явно не видео
-  if (f.type && !/^video\//i.test(f.type) && !/\.(mov|mp4|m4v|3gp|webm|hevc|avi|mkv)$/i.test(S.fileName)) {
-    showLoadError(`Файл «${esc(S.fileName)}» не похож на видео (тип ${esc(f.type)}). Выберите видео прыжка.`); return;
-  }
-  if (!f.size) { showLoadError("Видео пустое (0 байт). Если оно в iCloud, подождите, пока iPhone его скачает, и выберите снова."); return; }
+  S.fileFps = 0; S.dup = 1;
+  S.diag = { id: S.loadId, name: f.name, type: f.type, size: f.size, source };
+  $("player").hidden = true; $("result").hidden = true; $("vwarn").hidden = true; $("diag").hidden = true;
   $("vinfo").textContent = `Открываю видео «${S.fileName}» (${(f.size / 1048576).toFixed(1)} МБ)…`;
   if (video.src && video.src.startsWith("blob:")) URL.revokeObjectURL(video.src);
-  try {
-    await openVideo(URL.createObjectURL(f));
-    if (!video.videoWidth || !isFinite(video.duration) || !video.duration) throw new Error("media:4");
-  } catch (err) {
+
+  // Пробуем несколько способов: как есть → как mp4 (MOV — тот же контейнер) → копия в памяти.
+  const tries = [
+    ["исходный файл", () => f],
+    ["как video/mp4", () => new Blob([f], { type: "video/mp4" })],
+    ["копия в памяти", async () => new Blob([await f.arrayBuffer()], { type: "video/mp4" })],
+  ];
+  let lastErr = null, opened = false;
+  for (const [how, make] of tries) {
     if (tok !== loadTok) return;
-    const m = String(err.message);
-    showLoadError(
-      m === "timeout"
-        ? "Видео не открылось за 25 секунд. Попробуйте выбрать его ещё раз. Если видео в iCloud — дождитесь, пока оно скачается в «Фото»."
-        : m === "media:4" || m === "media:3"
-        ? "Браузер не умеет показывать это видео. На ПК так бывает с .MOV (HEVC) с iPhone — откройте сайт прямо на iPhone, " +
-          "или на iPhone включите Настройки → Камера → Форматы → «Наиболее совместимый» и снимите заново."
-        : "Не удалось открыть видео (" + esc(m) + "). Попробуйте выбрать его ещё раз или другое видео.");
-    console.error(err);
-    return;
+    let url = null;
+    try {
+      $("vinfo").textContent = `Открываю видео «${S.fileName}» (${(f.size / 1048576).toFixed(1)} МБ): ${how}…`;
+      url = URL.createObjectURL(await make());
+      await openVideo(url, how === "исходный файл" ? 15000 : 20000);
+      if (!videoOk()) throw new Error("media:4");
+      S.diag.how = how; opened = true; break;
+    } catch (err) {
+      lastErr = err; console.warn("не открылось:", how, err);
+      if (url) URL.revokeObjectURL(url);
+      video.removeAttribute("src"); video.load();
+    }
   }
   if (tok !== loadTok) return;
+  if (!opened) {
+    const m = String(lastErr && (lastErr.name === "NotReadableError" ? "NotReadableError" : lastErr.message));
+    S.diag.err = m;
+    showLoadError(
+      !f.size ? "Видео пустое (0 байт). Если оно в iCloud, подождите, пока iPhone его скачает, и выберите снова."
+      : m === "NotReadableError" ? "Браузер не смог прочитать файл. Выберите видео ещё раз."
+      : m === "timeout" ? "Видео не открылось. Попробуйте выбрать его ещё раз. Если видео в iCloud — дождитесь, пока оно скачается в «Фото»."
+      : m === "media:4" || m === "media:3"
+        ? "Браузер не умеет показывать это видео. На ПК так бывает с .MOV (HEVC) с iPhone — откройте сайт прямо на iPhone, " +
+          "или на iPhone включите Настройки → Камера → Форматы → «Наиболее совместимый» и снимите заново."
+      : "Не удалось открыть видео. Попробуйте выбрать его ещё раз или другое видео.");
+    return;
+  }
+
   view.width = video.videoWidth; view.height = video.videoHeight;
   $("player").hidden = false; $("result").hidden = false;
+  showDiag();
   $("vinfo").textContent = "Определяю частоту кадров в файле…";
   const measured = await measureFps();
   if (tok !== loadTok) return;
@@ -320,7 +372,7 @@ async function loadVideo(f, source) {
   S.data = new Array(S.nFrames).fill(undefined);
   // видео с кнопки камеры — обычное, не slo-mo: время кадра = 1 / частота файла
   if (source === "camera") $("fps").value = Math.round(S.containerFps);
-  updateInfo();
+  updateInfo(); showDiag();
   await gotoFrame(0);
   // снятое камерой видео сразу обрабатываем, без лишних нажатий
   if (source === "camera" && tok === loadTok) $("analyze").click();
@@ -947,7 +999,7 @@ function renderTable() {
 }
 $("save").onclick = () => {
   const r = calc(); if (!r) return;
-  attempts.push({ name: $("aname").value.trim(), type: $("jtype").value, file: S.fileName,
+  attempts.push({ id: (S.loadId || "") + "-" + Date.now().toString(36), name: $("aname").value.trim(), type: $("jtype").value, file: S.fileName,
     frames: r.frames, fps: r.fps, ms: r.ms, cm: r.cm, takeoff: S.takeoff, landing: S.landing, date: new Date().toISOString() });
   store(); renderTable();
 };
